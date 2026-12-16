@@ -20,6 +20,20 @@ Rscript export_static.R    # data/ to static/data/, as JSON
 cd static && quarto render index.qmd && python3 -m http.server 8790
 ```
 
+On GitHub, the static page is published by `.github/workflows/pages.yml`
+from a data release, not from files in git. While the dashboard is being
+developed, the release is `data-dev`, and each build overwrites it:
+
+```bash
+Rscript release_static.R   # pack static/data/; prints the gh commands to upload
+```
+
+The first time, it prints `gh release create`; after that, run the
+`gh release upload … --clobber` it prints, and then `gh workflow run pages.yml`,
+because an upload does not start the workflow. In the repository's settings,
+Pages takes its source from GitHub Actions.
+
 Building needs R with obus, arrow, jsonlite, shiny, DT and maps, and Quarto 1.4
-or later. Viewing the static page needs a browser with a network connection,
-for Observable Plot and d3.
+or later; the static page was checked on Quarto 1.8, which the workflow uses.
+Viewing it needs a browser with a network connection, for Observable Plot and
+d3.

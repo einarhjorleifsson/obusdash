@@ -1,0 +1,68 @@
+# Publish the static dashboard (static/index.qmd) on GitHub Pages.
+#
+# The page's data are not in git. They are an archive, static-data.tar.gz,
+# attached to the release that DATA_RELEASE names (see release_static.R). This
+# downloads it, renders the page and deploys static/. No R is needed here: the
+# page has only Observable JS cells. Runs on a push to main, and by hand
+# (gh workflow run pages.yml), which is how an overwritten data-dev archive is
+# published. In the repository's settings, Pages must take its source from
+# GitHub Actions.
+
+name: Publish the static dashboard
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The version the page was written and checked on: Quarto's OJS has
+      # traps that differ between versions (AGENTS.md).
+      - uses: quarto-dev/quarto-actions/setup@v2
+        with:
+          version: 1.8.26
+
+      - name: Download the data release that DATA_RELEASE names
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(tr -d '[:space:]' < DATA_RELEASE)
+          echo "Data release: $tag"
+          gh release download "$tag" --pattern static-data.tar.gz --dir "$RUNNER_TEMP"
+          tar -xzf "$RUNNER_TEMP/static-data.tar.gz" -C static
+          test -f static/data/index.json
+
+      - name: Render the page
+        run: |
+          quarto render static/index.qmd
+          rm -rf static/.quarto
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: static
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

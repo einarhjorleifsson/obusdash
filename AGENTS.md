@@ -83,7 +83,18 @@ error, and the header of `static/index.qmd` repeats them:
   with every option written out, with no `...spread`. So the helpers return
   plot options, and each card names the options it passes. The maps pass
   `height: undefined`, so that their aspect ratio sets the height; the tiles
-  and the length panels set their own height from their number of rows.
+  and the length panels set their own height from their number of rows. A
+  card that should fill its card passes no `height` at all: an option that
+  is present but undefined still overrides the card's height.
+
+Quarto measures a card from its own output element, which is why the page
+carries two CSS rules (in its YAML header):
+- OJS keeps each cell's code on the page in a hidden block that still takes
+  part of the card's height from the plot; the rule removes it from the card.
+  `echo: false` does not.
+- Below 576px Quarto stacks the cards and sizes each to its content, so a plot
+  drawn at zero height keeps its card at zero. A minimum height there breaks
+  that loop; wider, it must not apply, or the cards could not shrink to fit.
 
 Plots on a page that is not showing are drawn at zero size and redrawn when
 the page is opened. That fills the console with negative-size errors from
@@ -94,10 +105,32 @@ combinations: the rectangles restored by `cells`, and the catch per hour by
 year, agree with `cells_for()` and the stored tables, to the four digits
 written.
 
+## Publishing on GitHub Pages
+
+The page's data are not in git. `release_static.R` packs `static/data/` into
+`release/static-data.tar.gz` (gitignored), writes the release's name to
+`DATA_RELEASE`, and prints the `gh` commands that upload it; it uploads
+nothing itself. `.github/workflows/pages.yml` downloads the release that
+`DATA_RELEASE` names, renders `static/index.qmd` with Quarto pinned to the
+version it was checked on, and deploys `static/`. It needs no R.
+
+- **While the dashboard is developed, there is one release, `data-dev`,** and
+  each build overwrites its archive (the user's choice, 2026-12-16). An upload
+  does not start the workflow, so it is started by hand after one. The page
+  stays honest about what it shows: the sidebar reads the build date, the obus
+  version and the tables release from the data.
+- **Later, a release named for its version is made once and never
+  overwritten**, as obus's tables releases are; `DATA_RELEASE` then pins it,
+  and a refresh is a new release and a commit.
+- The steps were rehearsed locally on 2026-12-16: the archive unpacks to files
+  identical to `static/data/`, and the page renders from it and draws. The
+  workflow itself has not run on GitHub.
+
 ## Next
 
-- Where to host the static page: GitHub Pages, once the repository has a
-  remote and a settled name. The data are about 80 MB in about 9,500 files,
-  none larger than half a megabyte.
+- Before the first publish: a settled name (it is the page's address), a
+  public repository (Pages from a private one needs a paid plan), and Pages set
+  to take its source from GitHub Actions. The page should also cite ICES
+  DATRAS as the data source.
 - Not yet ported to the static page: clicking a row of the species table to
   pick that species.

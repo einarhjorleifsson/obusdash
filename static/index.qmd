@@ -3,6 +3,21 @@ title: "DATRAS surveys"
 format:
   dashboard:
     orientation: rows
+    # Quarto sizes a plot from the height of its own output element, which
+    # shares the card's height with two things this removes:
+    # - a hidden code block that OJS keeps on the page (the scaffold), which
+    #   would otherwise take part of the card's height from the plot;
+    # - below 576px, where Quarto stacks the cards and sizes each to its
+    #   content, a plot drawn at zero height keeps its card at zero; a minimum
+    #   height there breaks that loop. Wider it must not apply, or the cards
+    #   could no longer shrink to fit.
+    include-in-header:
+      text: |
+        <style>
+        .card-body > .code-copy-outer-scaffold { display: none; }
+        @media (max-width: 575.98px) {
+          .card-body [id^="ojs-cell-"] { min-height: 280px; } }
+        </style>
 ---
 
 # {.sidebar}
@@ -240,10 +255,14 @@ Built ${index.meta.built} with obus ${index.meta.obus} from \`${index.meta.sourc
 ```{ojs}
 //| title: "Numbers per hour: from the submitted TotalNumber, hauls without the species as zero"
 {
-  const s = byGear
-    ? tileSpec(rows(spData.cpue_gear).filter(inYears), "Gear", "cpue", "numbers per hour")
-    : seriesSpec(rows(spData.cpue).filter(inYears), "cpue", "numbers per hour");
-  return Plot.plot({height: s.height, marginLeft: s.marginLeft, x: s.x, y: s.y, color: s.color, marks: s.marks});
+  // two calls, not one: `height: s.height` would pass undefined for the series
+  // and so override the card's height
+  if (byGear) {
+    const s = tileSpec(rows(spData.cpue_gear).filter(inYears), "Gear", "cpue", "numbers per hour");
+    return Plot.plot({height: s.height, marginLeft: s.marginLeft, x: s.x, y: s.y, color: s.color, marks: s.marks});
+  }
+  const s = seriesSpec(rows(spData.cpue).filter(inYears), "cpue", "numbers per hour");
+  return Plot.plot({marginLeft: s.marginLeft, x: s.x, y: s.y, marks: s.marks});
 }
 ```
 
