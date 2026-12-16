@@ -35,17 +35,21 @@ CHUNK <- 150
 say <- function(...) message(format(Sys.time(), "%H:%M:%S"), "  ", sprintf(...))
 t0 <- Sys.time()
 
+# Decade: the maps pool a rectangle's hauls over ten years, where one year
+# often holds one or two hauls and a share of them says little.
 hh <- dr_con("HH") |>
   filter(HaulValidity %in% !!HAUL_VALIDITY) |>
-  dr_add_cell()
+  dr_add_cell() |>
+  mutate(Decade = Year - Year %% 10L)
 hl_summary <- dr_con("HL_summary")
 known <- dr_con("species") |> select(Valid_Aphia) |> collect() |> pull()
 
 sq <- hh |> distinct(Survey, Quarter) |> arrange(Survey, Quarter) |> collect()
 if (length(only)) sq <- filter(sq, Survey %in% only)
 
-res <- list(hauls = list(), cpue = list(), cpue_gear = list(), occurrence = list(),
-            length = list(), cells = list(), cells_hauls = list())
+res <- list(hauls = list(), cpue = list(), occurrence = list(),
+            length = list(), cells = list(), cells_hauls = list(),
+            cells_decade = list(), cells_decade_hauls = list())
 
 for (i in seq_len(nrow(sq))) {
   s <- sq$Survey[i]
@@ -63,38 +67,48 @@ for (i in seq_len(nrow(sq))) {
 
   res$hauls[[i]]       <- dr_summarise_hauls(h, Survey, Quarter, Year, Gear, Country)
   res$cells_hauls[[i]] <- dr_summarise_hauls(h, Survey, Quarter, Year, cell_lon, cell_lat)
+  res$cells_decade_hauls[[i]] <- dr_summarise_hauls(h, Survey, Quarter, Decade, cell_lon, cell_lat)
   if (!length(spp)) next
 
   res$cpue[[i]]       <- dr_summarise_cpue(h, spp, Survey, Quarter, Year)
-  res$cpue_gear[[i]]  <- dr_summarise_cpue(h, spp, Survey, Quarter, Year, Gear)
   res$occurrence[[i]] <- dr_summarise_occurrence(h, spp, Survey, Quarter, Year)
   res$length[[i]]     <- dr_summarise_length(h, spp, Survey, Quarter, Year)
 
-  # By rectangle and year, kept only where the species was caught: the zeros
-  # are every other rectangle in cells_hauls, and the app restores them.
+  # By rectangle and year, and by rectangle and decade, kept only where the
+  # species was caught: the zeros are every other rectangle in cells_hauls
+  # (cells_decade_hauls), and the app restores them. A rectangle none of whose
+  # hauls has a known duration has no catch per hour even where nothing was
+  # caught (obus decides that by the haul), so it is kept too: what the app
+  # restores is then exactly zero.
   chunks <- split(spp, ceiling(seq_along(spp) / CHUNK))
-  res$cells[[i]] <- bind_rows(lapply(chunks, function(sp) {
-    keys <- c("Survey", "Quarter", "Year", "cell_lon", "cell_lat", "latin")
-    occ <- dr_summarise_occurrence(h, sp, Survey, Quarter, Year, cell_lon, cell_lat)
-    cp  <- dr_summarise_cpue(h, sp, Survey, Quarter, Year, cell_lon, cell_lat)
+  by_cell <- function(when) bind_rows(lapply(chunks, function(sp) {
+    keys <- c("Survey", "Quarter", when, "cell_lon", "cell_lat", "latin")
+    occ <- dr_summarise_occurrence(h, sp, Survey, Quarter, !!rlang::sym(when), cell_lon, cell_lat)
+    cp  <- dr_summarise_cpue(h, sp, Survey, Quarter, !!rlang::sym(when), cell_lon, cell_lat)
     occ |>
       as_tibble() |>
-      filter(n_present > 0, !is.na(cell_lon), !is.na(cell_lat)) |>
+      filter(!is.na(cell_lon), !is.na(cell_lat)) |>
       select(all_of(keys), n_hauls, n_present, p) |>
-      left_join(as_tibble(cp) |> select(all_of(keys), cpue), by = keys)
+      left_join(as_tibble(cp) |> select(all_of(keys), cpue), by = keys) |>
+      filter(n_present > 0 | is.na(cpue))
   }))
+  res$cells[[i]]        <- by_cell("Year")
+  res$cells_decade[[i]] <- by_cell("Decade")
 }
 
 tables <- lapply(res, function(x) bind_rows(lapply(x, as_tibble)))
 tables$cells_hauls <- filter(tables$cells_hauls, !is.na(cell_lon), !is.na(cell_lat))
+tables$cells_decade_hauls <- filter(tables$cells_decade_hauls, !is.na(cell_lon), !is.na(cell_lat))
 
 # The species list of each survey and quarter, ordered by how often caught
 tables$species <- tables$occurrence |>
   group_by(Survey, Quarter, latin) |>
-  summarise(n_hauls   = sum(n_hauls),
-            n_present = sum(n_present),
-            first_year = min(Year[n_present > 0]),
+  # the years first: summarise() reads each new column, so after n_present is
+  # summed, Year[n_present > 0] would be every year
+  summarise(first_year = min(Year[n_present > 0]),
             last_year  = max(Year[n_present > 0]),
+            n_hauls   = sum(n_hauls),
+            n_present = sum(n_present),
             .groups = "drop") |>
   mutate(share = n_present / n_hauls) |>
   arrange(Survey, Quarter, desc(share))
@@ -106,8 +120,17 @@ for (nm in names(tables)) {
       file.size(file.path(out, paste0(nm, ".parquet"))) / 1e6)
 }
 
+# The raw archive behind the tables, for the citation of DATRAS: opus records
+# when each file was built from its download, not when ICES was queried, so the
+# citation names the archive and that date.
+# obus's version number does not change with every commit, so the commit it
+# was installed from is recorded too (NA when installed from a plain checkout).
+obus_sha <- utils::packageDescription("obus")$RemoteSha
 saveRDS(list(obus = as.character(utils::packageVersion("obus")),
+             obus_sha = if (is.null(obus_sha)) NA_character_ else substr(obus_sha, 1, 7),
              source = obus:::DR_WEB,   # the tables release read; not exported by obus
+             raw = basename(opus::op_archive()),
+             raw_built = substr(opus::op_provenance("HH")$built_utc, 1, 10),
              built = Sys.time(),
              haul_validity = HAUL_VALIDITY),
         file.path(out, "meta.rds"))

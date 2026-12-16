@@ -25,9 +25,13 @@ means.
   (gitignored): one index, one coastline, one file per survey and quarter, and
   one per species within it. It computes nothing. Measures are written to four
   significant digits, which is what a plot can show, and counts exactly.
-- **`static/index.qmd`** is the static dashboard: the same pages, drawn in the
-  browser with Observable Plot. Picking a survey and quarter fetches one file,
-  and picking a species one more. Render it with `quarto render` inside
+- **`static/index.qmd`** is the static dashboard, drawn in the browser with
+  Observable Plot. Picking a survey and quarter fetches one file, and picking a
+  species one more. Its pages: **Trends** (catch per hour and the share of
+  hauls that caught it, by year), **Lengths** (numbers per hour at length as a
+  year by length heatmap, and one year against the others), **Maps** (by
+  decade and for one year, either measure), and **The survey** (hauls by gear
+  and by country, species recorded per year, the species table). Render it with `quarto render` inside
   `static/`, and serve the `static/` folder over http, because a page opened
   from disk cannot fetch its data. Plot and d3 come from a CDN
   (cdn.jsdelivr.net), so viewing needs a network connection.
@@ -44,10 +48,18 @@ means.
   `SpeciesValidity` reduction. If a panel needs a statistic obus does not
   give, add it to obus.
 - **The rectangle tables keep only the rectangles where the species was
-  caught.** A rectangle and year with hauls but no row caught none, and
-  `cells_for()` restores those zeros from `cells_hauls`, and the static page's
-  `cells` does the same in JavaScript. Filled with zeros, the tables would be
-  about forty times larger.
+  caught,** by year (`cells`) and by decade (`cells_decade`). A rectangle with
+  hauls but no row caught none, and `cells_for()` restores those zeros from
+  `cells_hauls` (`cells_decade_hauls`); the static page's `restore()` does the
+  same in JavaScript. Filled with zeros, the tables would be about forty times
+  larger. Also kept are the rectangles where no haul had a known duration:
+  obus decides whether a haul enters a mean by the haul, so their catch per
+  hour is unknown even where nothing was caught, and a restored zero would be
+  wrong there.
+- **The maps pool by decade** as well as showing single years: in one year a
+  rectangle often holds one or two hauls, and a share of them says little.
+  `build.R` groups by `Decade = Year - Year %% 10`, with obus's verbs as for a
+  year.
 - **Which hauls count:** `HaulValidity` V, plus N, which only BITS uses. This
   is ICES's BITS index rule (`Indices_Calculation_Steps_BITS`, Annex 2), and
   the user chose to keep it on 2026-12-16. An N station is a zero catch entered
@@ -58,10 +70,22 @@ means.
   in the haul counts and in the denominator of the probability of capture, and
   the sidebar says so. The rule is set in `build.R`, and the sidebar text
   follows from `data/meta.rds`.
-- **Safeguards on the Trends page** (obus Principle 9): the hauls per year by
-  gear, and the species the survey recorded each year, sit beside the trend.
-  The panel titles say which route each number comes from: the submitted
-  `TotalNumber` for catch per hour, the length measurements for lengths.
+- **The static page cites DATRAS** in its sidebar, in the form the DATRAS FAQ
+  gives, for the survey, quarter and years on screen. opus records when its
+  archive was built from the download, not when ICES was queried, so the
+  citation names the raw archive and that date; `build.R` records both in
+  `data/meta.rds`.
+- **Safeguards** (obus Principle 9). On Trends, where a species was first
+  recorded after the survey's first year, a dashed rule marks that year and
+  the panel says that an earlier zero may be the survey not recording it
+  rather than not catching it (NIGFS Q1 records no cod before 2008). The
+  survey-level panels, hauls by gear and species recorded per year, are on The
+  survey page, not beside each species' trend (the user's call, 2026-12-16).
+  Each panel says which route its numbers come from: the submitted totals for
+  catch per hour, the length measurements for lengths.
+- **No split of catch per hour by gear** (the user's call, 2026-12-16): the
+  build makes no table by gear, and neither page offers it. Hauls by gear stay
+  on The survey page.
 
 ## Two obus internals it borrows
 
@@ -74,35 +98,48 @@ from obus.
 
 ## The static page and Quarto's OJS
 
-Three things Quarto's OJS (1.8) needs. Each fails silently or with a misleading
+Two things Quarto's OJS (1.8) needs. Each fails silently or with a misleading
 error, and the header of `static/index.qmd` repeats them:
 - no `??`, which its parser rejects; use `||`;
 - no cell of the form `x = ({...})`, which is left undefined, so that
-  everything reading `x` fails with "x is not defined"; write a block;
-- Quarto sizes a plot to its card only when the cell calls `Plot.plot({...})`
-  with every option written out, with no `...spread`. So the helpers return
-  plot options, and each card names the options it passes. The maps pass
-  `height: undefined`, so that their aspect ratio sets the height; the tiles
-  and the length panels set their own height from their number of rows. A
-  card that should fill its card passes no `height` at all: an option that
-  is present but undefined still overrides the card's height.
+  everything reading `x` fails with "x is not defined"; write a block.
 
-Quarto measures a card from its own output element, which is why the page
-carries two CSS rules (in its YAML header):
-- OJS keeps each cell's code on the page in a hidden block that still takes
-  part of the card's height from the plot; the rule removes it from the card.
-  `echo: false` does not.
-- Below 576px Quarto stacks the cards and sizes each to its content, so a plot
-  drawn at zero height keeps its card at zero. A minimum height there breaks
-  that loop; wider, it must not apply, or the cards could not shrink to fit.
+**Every plot sizes itself, with `fit()`.** Quarto sizes a plot to its card only
+for a cell that calls `Plot.plot({...})` with every option written out, and it
+re-measures only on a window resize. `fit(draw, invalidation)` returns a box
+laid over the cell's output element (absolutely positioned, so it never
+pushes the card), watches that box with a ResizeObserver, and calls
+`draw(w, h)` with its size; if the result comes out taller (a legend, a line
+of text), it draws once more with the excess taken off. The box clips rather
+than scrolls, because a scrollbar that came and went would change the width
+and set off another draw. A card in a hidden tab has no size and is not drawn
+until it is shown, so Plot's negative-size errors are gone. The page's CSS
+(YAML header) makes the cell's output element the positioning box, removes
+the hidden code block OJS keeps in each card, and below 576px, where Quarto
+sizes stacked cards to their content, gives the cells a minimum height.
 
-Plots on a page that is not showing are drawn at zero size and redrawn when
-the page is opened. That fills the console with negative-size errors from
-Plot, which do no harm.
+**Maps.** The frame of a survey and quarter is every rectangle it fished in any
+year, one rectangle around, and at least 4° by 2°, so it is the same in every
+year and decade and a survey of one rectangle still shows its coast. A degree
+of longitude is drawn cos(latitude) of a degree of latitude, as obus's
+`autoplot()` does with `coord_quickmap()`; the frame is widened in one
+direction to fill the panel at that aspect. Within a card one colour scale
+serves every panel: a share runs 0 to 1, numbers per hour run on a
+square-root scale up to the 95th percentile of the rectangles drawn. A pale
+rectangle was fished and caught none, no rectangle means not fished, and grey
+means the catch per hour is unknown. The decade panels are laid out in the
+number of columns that draws them largest.
+
+**Lengths.** The heatmap puts years across and length up, so a year class
+shows as a band rising to the right, with colour on a log scale. obus's
+`dr_summarise_length()` merges classes finer than 1 cm into whole
+centimetres but not coarser ones, so a survey that recorded 5 cm classes
+draws a comb (NS-IBTS Q1 cod from the Netherlands in 1969, 1973, 1977 and
+1990); that is obus's to decide, not the page's.
 
 Checked on 2026-12-16 against R for three survey, quarter and species
-combinations: the rectangles restored by `cells`, and the catch per hour by
-year, agree with `cells_for()` and the stored tables, to the four digits
+combinations: the rectangles restored in the browser, and the catch per hour
+by year, agree with `cells_for()` and the stored tables, to the four digits
 written.
 
 ## Publishing on GitHub Pages
@@ -130,7 +167,9 @@ version it was checked on, and deploys `static/`. It needs no R.
 
 - Before the first publish: a settled name (it is the page's address), a
   public repository (Pages from a private one needs a paid plan), and Pages set
-  to take its source from GitHub Actions. The page should also cite ICES
-  DATRAS as the data source.
+  to take its source from GitHub Actions.
 - Not yet ported to the static page: clicking a row of the species table to
   pick that species.
+- The Shiny version (`dashboard.qmd`) keeps the earlier layout: survey-level
+  panels on Trends, glyph maps, a panel per year of lengths. Whether it
+  follows the static page's layout is open.

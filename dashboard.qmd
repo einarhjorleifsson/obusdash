@@ -21,7 +21,6 @@ read <- function(nm) arrow::read_parquet(file.path("data", paste0(nm, ".parquet"
 meta        <- readRDS("data/meta.rds")
 hauls       <- read("hauls")
 cpue        <- read("cpue")
-cpue_gear   <- read("cpue_gear")
 occurrence  <- read("occurrence")
 lengths     <- read("length")
 cells       <- read("cells")
@@ -60,7 +59,6 @@ selectizeInput("species", "Species (share of hauls that caught it)",
                choices = species_choices(start$s, start$q), selected = start$sp)
 sliderInput("years", "Years", min = start_years[1], max = start_years[2],
             value = start_years, sep = "", step = 1)
-checkboxInput("by_gear", "Split catch per hour by gear", FALSE)
 ```
 
 ```{r}
@@ -201,11 +199,7 @@ cells_pick <- reactive({
 # --- Trends -----------------------------------------------------------------
 output$cpue <- renderPlot({
   k <- pick()
-  if (isTRUE(input$by_gear)) {
-    of(cpue_gear, k) |> as_summary("cpue", c("Year", "Gear")) |> autoplot()
-  } else {
-    of(cpue, k) |> as_summary("cpue", "Year") |> autoplot()
-  }
+  of(cpue, k) |> as_summary("cpue", "Year") |> autoplot()
 })
 
 output$occurrence <- renderPlot({

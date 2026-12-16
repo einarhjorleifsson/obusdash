@@ -19,12 +19,15 @@ meta <- readRDS(file.path(data, "meta.rds"))
 stopifnot(identical(meta$source, obus:::DR_WEB))
 
 stored <- lapply(c(cpue = "cpue", occurrence = "occurrence", length = "length",
-                   cells = "cells", cells_hauls = "cells_hauls", species = "species"),
+                   cells = "cells", cells_hauls = "cells_hauls",
+                   cells_decade = "cells_decade", cells_decade_hauls = "cells_decade_hauls",
+                   species = "species"),
                  read)
 
 hh <- dr_con("HH") |>
   filter(HaulValidity %in% !!meta$haul_validity) |>
-  dr_add_cell()
+  dr_add_cell() |>
+  mutate(Decade = Year - Year %% 10L)
 
 # A common, a middling and a rare species in each survey and quarter tried
 cases <- stored$species |>
@@ -65,17 +68,28 @@ for (k in seq_len(nrow(cases))) {
     filter(stored$length, Survey == s, Quarter == q, latin == sp),
     dr_summarise_length(h, sp, Survey, Quarter, Year), c(yr, "length_cm"), "length by year")
 
-  cell_keys <- c("Survey", "Quarter", "Year", "cell_lon", "cell_lat", "latin")
-  fresh_occ <- dr_summarise_occurrence(h, sp, Survey, Quarter, Year, cell_lon, cell_lat) |>
-    as_tibble() |> filter(!is.na(cell_lon), !is.na(cell_lat))
-  fresh_cpue <- dr_summarise_cpue(h, sp, Survey, Quarter, Year, cell_lon, cell_lat) |>
-    as_tibble() |> filter(!is.na(cell_lon), !is.na(cell_lat))
-  fresh <- fresh_occ |>
-    select(all_of(cell_keys), n_hauls, n_present, p) |>
-    left_join(select(fresh_cpue, all_of(cell_keys), cpue), by = cell_keys)
-  restored <- cells_for(stored$cells, stored$cells_hauls, s, q, sp) |>
-    select(all_of(cell_keys), n_hauls, n_present, p, cpue)
-  results[paste(tag, "cells")] <- same(restored, fresh, cell_keys, "cells, zeros restored")
+  for (when in c("Year", "Decade")) {
+    cell_keys <- c("Survey", "Quarter", when, "cell_lon", "cell_lat", "latin")
+    w <- rlang::sym(when)
+    fresh_occ <- dr_summarise_occurrence(h, sp, Survey, Quarter, !!w, cell_lon, cell_lat) |>
+      as_tibble() |> filter(!is.na(cell_lon), !is.na(cell_lat))
+    fresh_cpue <- dr_summarise_cpue(h, sp, Survey, Quarter, !!w, cell_lon, cell_lat) |>
+      as_tibble() |> filter(!is.na(cell_lon), !is.na(cell_lat))
+    fresh <- fresh_occ |>
+      select(all_of(cell_keys), n_hauls, n_present, p) |>
+      left_join(select(fresh_cpue, all_of(cell_keys), cpue), by = cell_keys)
+    tables <- if (when == "Year") c("cells", "cells_hauls") else c("cells_decade", "cells_decade_hauls")
+    restored <- cells_for(stored[[tables[1]]], stored[[tables[2]]], s, q, sp, when) |>
+      select(all_of(cell_keys), n_hauls, n_present, p, cpue)
+    results[paste(tag, tables[1])] <- same(restored, fresh, cell_keys,
+                                           paste(tables[1], "zeros restored"))
+  }
+
+  # the species list's first and last year caught, from the yearly table
+  occ <- filter(stored$occurrence, Survey == s, Quarter == q, latin == sp, n_present > 0)
+  row <- filter(stored$species, Survey == s, Quarter == q, latin == sp)
+  results[paste(tag, "first/last year")] <-
+    identical(c(row$first_year, row$last_year), c(min(occ$Year), max(occ$Year)))
 }
 
 message(sprintf("\n%d of %d checks pass", sum(results), length(results)))

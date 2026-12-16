@@ -8,17 +8,19 @@
 #   static/data/index.json             surveys and quarters, provenance
 #   static/data/coast.json             the coastline, for the maps
 #   static/data/<SQ>.json              per survey and quarter: hauls, the
-#                                      rectangles fished, species list,
-#                                      species recorded per year
-#   static/data/<SQ>/<n>.json          per species in it: catch per hour (also
-#                                      by gear), probability of capture,
-#                                      lengths, the rectangles where caught
+#                                      rectangles fished by year and by
+#                                      decade, species list, species
+#                                      recorded per year
+#   static/data/<SQ>/<n>.json          per species in it: catch per hour,
+#                                      probability of capture, lengths, the
+#                                      rectangles where caught by year and
+#                                      by decade
 #
 # Run from the repository's root, after build.R:  Rscript export_static.R
 
 suppressPackageStartupMessages(library(dplyr))
 
-src <- "data"
+src <- Sys.getenv("OBUSDASH_OUT", "data")   # as build.R writes it
 out <- file.path("static", "data")
 unlink(out, recursive = TRUE)
 dir.create(out, recursive = TRUE)
@@ -27,11 +29,12 @@ read <- function(nm) arrow::read_parquet(file.path(src, paste0(nm, ".parquet")))
 meta <- readRDS(file.path(src, "meta.rds"))
 hauls       <- read("hauls")
 cpue        <- read("cpue")
-cpue_gear   <- read("cpue_gear")
 occurrence  <- read("occurrence")
 lengths     <- read("length")
 cells       <- read("cells")
 cells_hauls <- read("cells_hauls")
+cells_decade       <- read("cells_decade")
+cells_decade_hauls <- read("cells_decade_hauls")
 species     <- read("species")
 
 # columns, not rows: {"Year": [...], "cpue": [...]}. Measures to four
@@ -57,7 +60,9 @@ sq <- distinct(hauls, Survey, Quarter) |>
   arrange(Survey, Quarter) |>
   mutate(id = sq_id(Survey, Quarter))
 
-put(list(meta = list(obus = meta$obus, source = basename(meta$source),
+put(list(meta = list(obus = meta$obus, obus_sha = meta$obus_sha,
+                     source = basename(meta$source),
+                     raw = meta$raw, raw_built = meta$raw_built,
                      built = format(meta$built, "%Y-%m-%d"),
                      haul_validity = meta$haul_validity),
          surveys = sq),
@@ -79,10 +84,10 @@ key <- function(x) paste(x$Survey, x$Quarter, x$latin, sep = "\r")
 by_key <- function(x, drop) split(select(x, -all_of(drop)), key(x))
 drop <- c("Survey", "Quarter", "latin")
 parts <- list(cpue       = by_key(cpue, drop),
-              cpue_gear  = by_key(cpue_gear, drop),
               occurrence = by_key(occurrence, drop),
               length     = by_key(lengths, drop),
-              cells      = by_key(select(cells, -n_hauls), drop))
+              cells      = by_key(select(cells, -n_hauls), drop),
+              cells_decade = by_key(select(cells_decade, -n_hauls), drop))
 
 recorded <- occurrence |>
   filter(n_present > 0) |>
@@ -95,6 +100,7 @@ for (i in seq_len(nrow(sq))) {
   put(list(
     hauls       = filter(hauls, Survey == s, Quarter == q) |> select(-Survey, -Quarter),
     cells_hauls = filter(cells_hauls, Survey == s, Quarter == q) |> select(-Survey, -Quarter),
+    cells_decade_hauls = filter(cells_decade_hauls, Survey == s, Quarter == q) |> select(-Survey, -Quarter),
     recorded    = filter(recorded, Survey == s, Quarter == q) |> select(-Survey, -Quarter),
     species     = select(sp, -Survey, -Quarter)
   ), file.path(out, paste0(id, ".json")))

@@ -39,9 +39,11 @@ setwd(old)
 
 writeLines(tag, "DATA_RELEASE")
 
-notes <- sprintf(paste0("Data for the static dashboard. Built %s with obus %s from ",
+notes <- sprintf(paste0("Data for the static dashboard. Built %s with obus %s%s from ",
                         "%s; hauls with HaulValidity %s."),
-                 meta$built, meta$obus, meta$source,
+                 meta$built, meta$obus,
+                 if (is.null(meta$obus_sha) || is.na(meta$obus_sha)) "" else sprintf(" (%s)", meta$obus_sha),
+                 meta$source,
                  paste(unlist(meta$haul_validity), collapse = " or "))
 q <- function(x) shQuote(x, type = "sh")
 

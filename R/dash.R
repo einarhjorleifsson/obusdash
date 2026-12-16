@@ -8,18 +8,22 @@ as_summary <- function(x, statistic, by) {
 }
 
 # One species' rectangles in one survey and quarter, the zeros restored: every
-# rectangle and year with a haul (cells_hauls) that has no stored row caught
-# none, so p and cpue are 0 there. build.R stores the caught rows only.
-cells_for <- function(cells, cells_hauls, survey, quarter, species) {
-  keys <- c("Survey", "Quarter", "Year", "cell_lon", "cell_lat")
+# rectangle and year (or decade: `when`) with a haul (cells_hauls) that has no
+# stored row caught none, so p and cpue are 0 there. build.R stores the caught
+# rows, and the rows whose catch per hour is unknown, only.
+cells_for <- function(cells, cells_hauls, survey, quarter, species, when = "Year") {
+  keys <- c("Survey", "Quarter", when, "cell_lon", "cell_lat")
   caught <- cells |>
     dplyr::filter(Survey == survey, Quarter == quarter, latin == species) |>
-    dplyr::select(dplyr::all_of(keys), n_present, p, cpue)
+    dplyr::select(dplyr::all_of(keys), n_present, p, cpue) |>
+    dplyr::mutate(.stored = TRUE)
   cells_hauls |>
     dplyr::filter(Survey == survey, Quarter == quarter) |>
     dplyr::left_join(caught, by = keys) |>
     dplyr::mutate(latin     = species,
-                  n_present = dplyr::coalesce(n_present, 0),
-                  p         = dplyr::coalesce(p, 0),
-                  cpue      = dplyr::if_else(n_present == 0, 0, cpue))
+                  .stored   = dplyr::coalesce(.stored, FALSE),
+                  n_present = dplyr::if_else(.stored, n_present, 0),
+                  p         = dplyr::if_else(.stored, p, 0),
+                  cpue      = dplyr::if_else(.stored, cpue, 0),
+                  .stored   = NULL)
 }
