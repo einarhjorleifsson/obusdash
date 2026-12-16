@@ -9,6 +9,8 @@ server: shiny
 ```{r}
 #| context: setup
 #| include: false
+# The Shiny dashboard: the static page's layout (static/index.qmd), drawn in
+# R by R/draw.R from the tables build.R stored. It computes no statistic.
 suppressPackageStartupMessages({
   library(dplyr)
   library(ggplot2)
@@ -16,6 +18,7 @@ suppressPackageStartupMessages({
   library(obus)
 })
 source("R/dash.R")
+source("R/draw.R")
 
 read <- function(nm) arrow::read_parquet(file.path("data", paste0(nm, ".parquet")))
 meta        <- readRDS("data/meta.rds")
@@ -25,6 +28,8 @@ occurrence  <- read("occurrence")
 lengths     <- read("length")
 cells       <- read("cells")
 cells_hauls <- read("cells_hauls")
+cells_decade       <- read("cells_decade")
+cells_decade_hauls <- read("cells_decade_hauls")
 species_tbl <- read("species")
 
 # how many species each survey, quarter and year recorded
@@ -48,6 +53,7 @@ start$q <- quarters_of(start$s)[1]
 start$sp <- if ("Gadus morhua" %in% species_choices(start$s, start$q)) "Gadus morhua" else
   species_choices(start$s, start$q)[[1]]
 start_years <- years_of(start$s, start$q)
+start_one <- rev(sort(unique(hauls$Year[hauls$Survey == start$s & hauls$Quarter == start$q])))
 ```
 
 # {.sidebar}
@@ -63,48 +69,59 @@ sliderInput("years", "Years", min = start_years[1], max = start_years[2],
 
 ```{r}
 #| output: asis
-cat(sprintf("\n\nHauls with HaulValidity %s.",
-            paste(setdiff(meta$haul_validity, "N"), collapse = " or ")))
+cat(sprintf("\n\nHauls counted: valid hauls (HaulValidity %s)",
+            paste(setdiff(meta$haul_validity, "N"), collapse = ", ")))
 if ("N" %in% meta$haul_validity) {
-  cat(" BITS also counts its N stations (\"no oxygen\"), as ICES's BITS index",
-      "does: a zero catch entered where the bottom water had no oxygen, often",
-      "without a tow. They count as hauls that caught nothing.")
+  cat(", and in BITS its no-oxygen stations (N), zero catches recorded where the",
+      "bottom water had no oxygen, as ICES's BITS index counts them")
 }
-cat(sprintf("\n\nBuilt %s with obus %s from `%s`.\n",
-            format(meta$built, "%Y-%m-%d"), meta$obus, basename(meta$source)))
+cat(".")
+cat(sprintf("\n\nBuilt %s with obus %s%s from `%s`.\n",
+            format(meta$built, "%Y-%m-%d"), meta$obus,
+            if (is.null(meta$obus_sha) || is.na(meta$obus_sha)) "" else sprintf(" (%s)", meta$obus_sha),
+            basename(meta$source)))
+```
+
+```{r}
+uiOutput("citation")
 ```
 
 # Trends
 
-## Row {height=55%}
+## Row {height=50%}
 
 ```{r}
-#| title: "Numbers per hour: from the submitted TotalNumber, hauls without the species as zero"
+#| title: "Numbers per hour"
 plotOutput("cpue")
 ```
 
+## Row {height=50%}
+
 ```{r}
-#| title: "Probability of capture: share of hauls that caught it"
+#| title: "Share of hauls that caught it"
 plotOutput("occurrence")
-```
-
-## Row {height=45%}
-
-```{r}
-#| title: "Hauls per year by gear: a change of gear can make a trend"
-plotOutput("hauls_gear")
-```
-
-```{r}
-#| title: "Species recorded per year: a jump is the survey recording more, not species arriving"
-plotOutput("recorded")
 ```
 
 # Lengths
 
+## {.toolbar}
+
 ```{r}
-#| title: "Numbers per hour per haul at length, from the length measurements (1 cm classes, lower end)"
-plotOutput("length_plot")
+selectInput("len_year", "Year", choices = start_one, selected = start_one[1])
+```
+
+## Row {height=60%}
+
+```{r}
+#| title: "Numbers per hour at length, year by year"
+plotOutput("length_heat")
+```
+
+## Row {height=40%}
+
+```{r}
+#| title: "The year picked"
+plotOutput("length_hist")
 ```
 
 # Maps
@@ -112,32 +129,21 @@ plotOutput("length_plot")
 ## {.toolbar}
 
 ```{r}
-selectInput("map_year", "Year of the one-year maps",
-            choices = rev(seq(start_years[1], start_years[2])), selected = start_years[2])
+radioButtons("measure", "Show", inline = TRUE,
+             choices = c("Share of hauls that caught it" = "p", "Numbers per hour" = "cpue"))
+selectInput("map_year", "Year", choices = start_one, selected = start_one[1])
 ```
 
 ## Row
 
 ```{r}
-#| title: "Numbers per hour by rectangle, one year"
-plotOutput("map_cpue")
+#| title: "By decade"
+plotOutput("map_decade")
 ```
 
 ```{r}
-#| title: "Probability of capture by rectangle, one year"
-plotOutput("map_occurrence")
-```
-
-## Row
-
-```{r}
-#| title: "Numbers per hour in each rectangle, year by year"
-plotOutput("glyph_cpue")
-```
-
-```{r}
-#| title: "Probability of capture in each rectangle, year by year"
-plotOutput("glyph_occurrence")
+#| title: "One year"
+plotOutput("map_year_plot")
 ```
 
 # The survey
@@ -145,11 +151,21 @@ plotOutput("glyph_occurrence")
 ## Row {height=50%}
 
 ```{r}
-#| title: "Hauls per year by country"
+#| title: "Hauls per year, by gear"
+plotOutput("hauls_gear")
+```
+
+```{r}
+#| title: "Hauls per year, by country"
 plotOutput("hauls_country")
 ```
 
 ## Row {height=50%}
+
+```{r}
+#| title: "Species recorded per year"
+plotOutput("recorded")
+```
 
 ```{r}
 #| title: "Species in this survey and quarter (click a row to pick it)"
@@ -174,7 +190,6 @@ observeEvent(list(input$survey, input$quarter), {
   updateSelectizeInput(session, "species", choices = ch, selected = sel)
   yr <- years_of(input$survey, q)
   updateSliderInput(session, "years", min = yr[1], max = yr[2], value = yr)
-  updateSelectInput(session, "map_year", choices = rev(seq(yr[1], yr[2])), selected = yr[2])
 }, ignoreInit = TRUE)
 
 # --- what is chosen ---------------------------------------------------------
@@ -191,81 +206,152 @@ of <- function(x, k, species = TRUE) {
   x
 }
 
-cells_pick <- reactive({
+# the width a subtitle is wrapped to
+px <- function(id) session$clientData[[paste0("output_", id, "_width")]]
+
+# The year of the one-year views: the years with hauls in the range, latest
+# first. One choice on two pages, Lengths and Maps, each with its own select,
+# kept the same.
+years_in <- reactive(rev(sort(unique(of(hauls, pick(), species = FALSE)$Year))))
+observeEvent(years_in(), {
+  ys  <- years_in()
+  sel <- if (isolate(input$map_year) %in% ys) isolate(input$map_year) else ys[1]
+  updateSelectInput(session, "len_year", choices = ys, selected = sel)
+  updateSelectInput(session, "map_year", choices = ys, selected = sel)
+})
+observeEvent(input$len_year, {
+  if (!identical(input$len_year, input$map_year))
+    updateSelectInput(session, "map_year", selected = input$len_year)
+})
+observeEvent(input$map_year, {
+  if (!identical(input$map_year, input$len_year))
+    updateSelectInput(session, "len_year", selected = input$map_year)
+})
+year <- reactive(as.integer(req(input$map_year)))
+
+# First recorded after the survey began, within the years picked: before
+# that, a zero may be the survey not recording the species rather than not
+# catching it.
+first_recorded <- reactive({
   k <- pick()
-  cells_for(cells, cells_hauls, k$s, k$q, k$sp)
+  f <- species_tbl$first_year[species_tbl$Survey == k$s & species_tbl$Quarter == k$q &
+                                species_tbl$latin == k$sp]
+  if (length(f) && f > years_of(k$s, k$q)[1] && f >= k$y[1] && f <= k$y[2]) f else NULL
+})
+
+output$citation <- renderUI({
+  k <- pick()
+  d <- as.Date(meta$raw_built)
+  HTML(sprintf(paste0(
+    "<p><strong>Data:</strong> ICES Database of Trawl Surveys (DATRAS), archive of %d %s %s ",
+    "(<code>%s</code>). %s quarter %d data %d–%d; ",
+    "<a href=\"https://datras.ices.dk\">https://datras.ices.dk</a>. ICES, Copenhagen.</p>",
+    "<p>Open data under the ICES Data Policy, which asks that they be cited.</p>"),
+    as.integer(format(d, "%d")), month.name[as.integer(format(d, "%m"))], format(d, "%Y"),
+    meta$raw, k$s, k$q, k$y[1], k$y[2]))
 })
 
 # --- Trends -----------------------------------------------------------------
 output$cpue <- renderPlot({
   k <- pick()
-  of(cpue, k) |> as_summary("cpue", "Year") |> autoplot()
+  f <- first_recorded()
+  sub <- paste0("Mean per haul, with its 95% interval: the submitted total count per hour, ",
+                "and a haul that did not catch ", k$sp, " counts as zero.",
+                if (!is.null(f)) paste0(" First recorded in ", f, ": before that, a zero may be ",
+                                        "the survey not recording it rather than not catching it."))
+  series_plot(of(cpue, k), "cpue", "numbers per hour", k$y, f, wrap(sub, px("cpue")))
 })
 
 output$occurrence <- renderPlot({
-  of(occurrence, pick()) |> as_summary("occurrence", "Year") |> autoplot()
-})
-
-output$hauls_gear <- renderPlot({
-  of(hauls, pick(), species = FALSE) |>
-    group_by(Year, Gear) |>
-    summarise(n_hauls = sum(n_hauls), .groups = "drop") |>
-    as_summary("hauls", c("Year", "Gear")) |>
-    autoplot()
-})
-
-output$recorded <- renderPlot({
-  of(recorded, pick(), species = FALSE) |>
-    ggplot(aes(Year, n_species)) +
-    geom_col(fill = "grey35") +
-    labs(y = "species recorded") +
-    theme_bw()
+  k <- pick()
+  series_plot(of(occurrence, k), "p", "share of hauls", k$y, first_recorded(),
+              "The probability of capture, with its 95% interval.")
 })
 
 # --- Lengths ----------------------------------------------------------------
-output$length_plot <- renderPlot({
-  of(lengths, pick()) |>
-    as_summary("length", c("Survey", "Year")) |>
-    autoplot() +
-    theme(legend.position = "none")
+output$length_heat <- renderPlot({
+  k <- pick()
+  d <- of(lengths, k)
+  if (!nrow(d)) return(empty_plot(sprintf("No length measurements of %s in %s quarter %d, %d–%d.",
+                                          k$sp, k$s, k$q, k$y[1], k$y[2])))
+  sub <- paste("Each column is one year's length distribution: a band rising to the right is a",
+               "year class growing. Colour on a log scale; the year picked is outlined and drawn below.")
+  length_heat(d, year(), k$y, wrap(sub, px("length_heat")))
+})
+
+output$length_hist <- renderPlot({
+  k <- pick()
+  d <- lengths[lengths$Survey == k$s & lengths$Quarter == k$q & lengths$latin == k$sp &
+                 lengths$Year == year(), ]
+  if (!nrow(d)) return(empty_plot(sprintf("No length measurements of %s in %d.", k$sp, year())))
+  sub <- sprintf(paste("Numbers per hour at length in %d, mean per haul over %d hauls;",
+                       "each bar a 1 cm class from its lower end."), year(), d$n_hauls[1])
+  length_hist(d, wrap(sub, px("length_hist")))
 })
 
 # --- Maps -------------------------------------------------------------------
-one_year <- reactive({
-  req(input$map_year)
-  filter(cells_pick(), Year == as.integer(input$map_year))
-})
-
-output$map_cpue <- renderPlot({
-  req(nrow(one_year()) > 0)
-  one_year() |> as_summary("cpue", c("cell_lon", "cell_lat")) |> autoplot()
-})
-
-output$map_occurrence <- renderPlot({
-  req(nrow(one_year()) > 0)
-  one_year() |> as_summary("occurrence", c("cell_lon", "cell_lat")) |> autoplot()
-})
-
-span_years <- reactive({
+extent <- reactive({
   k <- pick()
-  filter(cells_pick(), Year >= k$y[1], Year <= k$y[2])
+  map_extent(cells_hauls[cells_hauls$Survey == k$s & cells_hauls$Quarter == k$q, ])
 })
 
-output$glyph_cpue <- renderPlot({
-  span_years() |> as_summary("cpue", c("cell_lon", "cell_lat", "Year")) |> autoplot()
+output$map_decade <- renderPlot({
+  k <- pick()
+  d <- cells_for(cells_decade, cells_decade_hauls, k$s, k$q, k$sp, "Decade")
+  d <- d[d$Decade + 9 >= k$y[1] & d$Decade <= k$y[2], ]
+  if (!nrow(d)) return(empty_plot("No hauls in these years."))
+  # labelled by the years in each decade that have hauls
+  yrs <- unique(hauls$Year[hauls$Survey == k$s & hauls$Quarter == k$q])
+  decs <- sort(unique(d$Decade))
+  lab <- vapply(decs, function(dec) {
+    y <- yrs[yrs >= dec & yrs <= dec + 9]
+    paste0(min(y), "–", max(y))
+  }, character(1))
+  d$label <- factor(lab[match(d$Decade, decs)], levels = lab)
+  sub <- paste("Each decade's hauls pooled by ICES rectangle, all of its years whatever the years",
+               "picked. A pale rectangle was fished and caught none; no rectangle, not fished.")
+  map_plot(d, input$measure, extent(), map_fill(input$measure, d), facet = "label",
+           subtitle = wrap(sub, px("map_decade")))
 })
 
-output$glyph_occurrence <- renderPlot({
-  span_years() |> as_summary("occurrence", c("cell_lon", "cell_lat", "Year")) |> autoplot()
+output$map_year_plot <- renderPlot({
+  k <- pick()
+  all <- cells_for(cells, cells_hauls, k$s, k$q, k$sp)
+  all <- all[all$Year >= k$y[1] & all$Year <= k$y[2], ]
+  d <- all[all$Year == year(), ]
+  if (!nrow(d)) return(empty_plot(sprintf("No hauls in %d.", year())))
+  sub <- sprintf("%d, by ICES rectangle, on the scale of every year from %d to %d.",
+                 year(), k$y[1], k$y[2])
+  map_plot(d, input$measure, extent(), map_fill(input$measure, all),
+           subtitle = wrap(sub, px("map_year_plot")))
 })
 
-# --- Survey -----------------------------------------------------------------
-output$hauls_country <- renderPlot({
+# --- The survey -------------------------------------------------------------
+by_year <- function(by) {
   of(hauls, pick(), species = FALSE) |>
-    group_by(Year, Country) |>
-    summarise(n_hauls = sum(n_hauls), .groups = "drop") |>
-    as_summary("hauls", c("Year", "Country")) |>
-    autoplot()
+    group_by(Year, .data[[by]]) |>
+    summarise(n_hauls = sum(n_hauls), .groups = "drop")
+}
+# each row at most about 30px high, so that a single row is a strip
+tile_height <- function(id, by) {
+  function() {
+    n <- length(unique(of(hauls, pick(), species = FALSE)[[by]]))
+    min(session$clientData[[paste0("output_", id, "_height")]] %||% 400, 140 + 30 * n)
+  }
+}
+
+output$hauls_gear <- renderPlot({
+  tile_plot(by_year("Gear"), "Gear", "A change of gear can make a trend in the catch.")
+}, height = tile_height("hauls_gear", "Gear"))
+
+output$hauls_country <- renderPlot({
+  tile_plot(by_year("Country"), "Country")
+}, height = tile_height("hauls_country", "Country"))
+
+output$recorded <- renderPlot({
+  sub <- paste("A rise is usually the survey recording more kinds of animal,",
+               "not new species arriving.")
+  recorded_plot(of(recorded, pick(), species = FALSE), wrap(sub, px("recorded")))
 })
 
 species_rows <- reactive({
@@ -275,10 +361,14 @@ species_rows <- reactive({
 
 output$species_table <- DT::renderDT({
   species_rows() |>
-    transmute(Species = latin, `Hauls that caught it` = n_present, Hauls = n_hauls,
-              Share = round(share, 3), `First year` = first_year, `Last year` = last_year) |>
-    DT::datatable(rownames = FALSE, selection = "single",
-                  options = list(pageLength = 15, dom = "ftp"))
+    transmute(Species = latin, `Caught in` = n_present, Hauls = n_hauls,
+              Share = share, First = first_year, Last = last_year) |>
+    DT::datatable(rownames = FALSE, selection = "single", class = "compact hover",
+                  options = list(pageLength = 15, dom = "ftp", autoWidth = TRUE,
+                                 columnDefs = list(list(width = "36%", targets = 0)))) |>
+    DT::formatPercentage("Share", 1) |>
+    DT::formatStyle(c("Species", "Caught in", "Hauls", "Share", "First", "Last"),
+                    fontSize = "0.9em")
 })
 
 observeEvent(input$species_table_rows_selected, {

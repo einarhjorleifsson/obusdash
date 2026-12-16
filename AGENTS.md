@@ -17,10 +17,13 @@ means.
   (gitignored). The tables come from the obus release that was installed when
   they were built, which is recorded in `data/meta.rds`. Rebuild them when obus
   moves to a new tables release.
-- **`dashboard.qmd`** is a Quarto dashboard with `server: shiny`. It reads
-  `data/` once at startup. After that, a change of survey, quarter or species is
-  an in-memory filter and a redraw with obus's `autoplot()`. Run it with
-  `quarto serve dashboard.qmd`.
+- **`dashboard.qmd`** is a Quarto dashboard with `server: shiny`, with the
+  static page's pages and layout. It reads `data/` once at startup. After that,
+  a change of survey, quarter or species is an in-memory filter and a redraw
+  with the ggplot2 helpers in `R/draw.R`, the twins of the static page's.
+  Clicking a row of the species table picks that species. Run it with
+  `quarto serve dashboard.qmd`. That re-renders when the `.qmd` changes but
+  reads `R/` only at startup, so restart it after editing `R/draw.R`.
 - **`export_static.R`** cuts `data/` into small JSON files in `static/data/`
   (gitignored): one index, one coastline, one file per survey and quarter, and
   one per species within it. It computes nothing. Measures are written to four
@@ -29,19 +32,23 @@ means.
   Observable Plot. Picking a survey and quarter fetches one file, and picking a
   species one more. Its pages: **Trends** (catch per hour and the share of
   hauls that caught it, by year), **Lengths** (numbers per hour at length as a
-  year by length heatmap, and one year against the others), **Maps** (by
+  year by length heatmap, and the year picked on its own scale), **Maps** (by
   decade and for one year, either measure), and **The survey** (hauls by gear
   and by country, species recorded per year, the species table). Render it with `quarto render` inside
   `static/`, and serve the `static/` folder over http, because a page opened
   from disk cannot fetch its data. Plot and d3 come from a CDN
   (cdn.jsdelivr.net), so viewing needs a network connection.
-- **`R/dash.R`** holds the helpers that the dashboard and the check share.
+- **`R/dash.R`** holds the helpers that the Shiny dashboard and the check
+  share; **`R/draw.R`** the Shiny dashboard's plots.
 - **`tests/check_build.R`** asks obus afresh for a sample of survey, quarter
   and species combinations, and requires the stored tables to equal the
   answers.
 
 ## Rules
 
+- **Two pages, one layout.** A change to what a page shows goes into both
+  `static/index.qmd` and `dashboard.qmd` with `R/draw.R`. The static page is
+  the one published, so it leads.
 - **Every number comes from an obus verb.** The dashboard filters the stored
   tables and adds up haul counts. It computes no statistic of its own, so
   obus's rules hold here unchanged: the zeros, `DataType` and the
@@ -188,6 +195,3 @@ checked on, and deploys `static/`. It needs no R.
 
 - Not yet ported to the static page: clicking a row of the species table to
   pick that species.
-- The Shiny version (`dashboard.qmd`) keeps the earlier layout: survey-level
-  panels on Trends, glyph maps, a panel per year of lengths. Whether it
-  follows the static page's layout is open.
