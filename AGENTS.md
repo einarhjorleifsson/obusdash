@@ -118,6 +118,11 @@ until it is shown, so Plot's negative-size errors are gone. The page's CSS
 the hidden code block OJS keeps in each card, and below 576px, where Quarto
 sizes stacked cards to their content, gives the cells a minimum height.
 
+Toggling the sidebar logs `$ is not defined` from Quarto's own
+`quarto-dashboard/components.js`, which calls jQuery, and a dashboard without
+Shiny does not load it. The toggle works; the error is Quarto's (1.8.26),
+locally and on Pages alike.
+
 **Maps.** The frame of a survey and quarter is every rectangle it fished in any
 year, one rectangle around, and at least 4° by 2°, so it is the same in every
 year and decade and a survey of one rectangle still shows its coast. A degree
@@ -144,12 +149,22 @@ written.
 
 ## Publishing on GitHub Pages
 
-The page's data are not in git. `release_static.R` packs `static/data/` into
-`release/static-data.tar.gz` (gitignored), writes the release's name to
-`DATA_RELEASE`, and prints the `gh` commands that upload it; it uploads
-nothing itself. `.github/workflows/pages.yml` downloads the release that
-`DATA_RELEASE` names, renders `static/index.qmd` with Quarto pinned to the
-version it was checked on, and deploys `static/`. It needs no R.
+The repository is public at https://github.com/einarhjorleifsson/obusdash
+(created 2026-12-16; the user chose the name obusdash then). The page's data
+are not in git. `release_static.R` packs `static/data/` into
+`release/static-data.tar.gz` and its notes into `release/NOTES` (both
+gitignored), and writes the release's name to `DATA_RELEASE`.
+`upload_release.R`, run by hand, attaches the archive to that release of this
+repository and checks the upload against the sha256 digest GitHub reports.
+`.github/workflows/pages.yml` downloads the release that `DATA_RELEASE`
+names, renders `static/index.qmd` with Quarto pinned to the version it was
+checked on, and deploys `static/`. It needs no R.
+
+- **Uploads go through R's stored GitHub credential** (`gh::gh()`, and httr2
+  to the release's `upload_url`), as the mimisbrunnur releases do. The gh
+  command line is not signed in on this machine and is not used here; the
+  workflow uses GitHub's own on the runner. `openssl::sha256(file(path))`
+  does not give the file's sha256; hash its bytes (`readBin()`).
 
 - **While the dashboard is developed, there is one release, `data-dev`,** and
   each build overwrites its archive (the user's choice, 2026-12-16). An upload
@@ -160,14 +175,17 @@ version it was checked on, and deploys `static/`. It needs no R.
   overwritten**, as obus's tables releases are; `DATA_RELEASE` then pins it,
   and a refresh is a new release and a commit.
 - The steps were rehearsed locally on 2026-12-16: the archive unpacks to files
-  identical to `static/data/`, and the page renders from it and draws. The
-  workflow itself has not run on GitHub.
+  identical to `static/data/`, and the page renders from it and draws.
+  `data-dev` was first uploaded on 2026-12-16 and its digest matched. The
+  first workflow run, started by the first push, failed at the download
+  because the release did not exist yet. Pages was then set to deploy from
+  GitHub Actions, and the page has been live at
+  https://einarhjorleifsson.github.io/obusdash/ since 2026-12-16.
+- Every push to `main` deploys the page again, from whatever release
+  `DATA_RELEASE` names.
 
 ## Next
 
-- Before the first publish: a settled name (it is the page's address), a
-  public repository (Pages from a private one needs a paid plan), and Pages set
-  to take its source from GitHub Actions.
 - Not yet ported to the static page: clicking a row of the species table to
   pick that species.
 - The Shiny version (`dashboard.qmd`) keeps the earlier layout: survey-level

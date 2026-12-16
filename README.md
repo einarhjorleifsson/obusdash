@@ -25,13 +25,14 @@ from a data release, not from files in git. While the dashboard is being
 developed, the release is `data-dev`, and each build overwrites it:
 
 ```bash
-Rscript release_static.R   # pack static/data/; prints the gh commands to upload
+Rscript release_static.R                    # pack static/data/ into release/
+LC_ALL=en_US.UTF-8 Rscript upload_release.R # attach it to the data-dev release
 ```
 
-The first time, it prints `gh release create`; after that, run the
-`gh release upload … --clobber` it prints, and then `gh workflow run pages.yml`,
-because an upload does not start the workflow. In the repository's settings,
-Pages takes its source from GitHub Actions.
+The upload goes through R's stored GitHub credential (`gh::gh()`), not the gh
+command line. It does not start the workflow; `upload_release.R` prints the
+line that does. In the repository's settings, Pages takes its source from
+GitHub Actions.
 
 Building needs R with obus, arrow, jsonlite, shiny, DT and maps, and Quarto 1.4
 or later; the static page was checked on Quarto 1.8, which the workflow uses.

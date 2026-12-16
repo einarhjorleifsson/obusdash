@@ -14,8 +14,9 @@
 # Run from the repository's root, after export_static.R:
 #   Rscript release_static.R             # data-dev
 #   Rscript release_static.R data-v...   # a release that is never overwritten
-# It packs the archive and writes DATA_RELEASE, and prints the gh commands
-# that upload it. It uploads nothing itself.
+# It packs the archive, writes its notes to release/NOTES and the release's
+# name to DATA_RELEASE. It uploads nothing itself: upload_release.R does, run
+# by hand.
 
 DEV <- "data-dev"
 args <- commandArgs(trailingOnly = TRUE)
@@ -45,22 +46,12 @@ notes <- sprintf(paste0("Data for the static dashboard. Built %s with obus %s%s 
                  if (is.null(meta$obus_sha) || is.na(meta$obus_sha)) "" else sprintf(" (%s)", meta$obus_sha),
                  meta$source,
                  paste(unlist(meta$haul_validity), collapse = " or "))
-q <- function(x) shQuote(x, type = "sh")
+writeLines(notes, file.path("release", "NOTES"), useBytes = TRUE)
 
 cat(sprintf("\n%s: %.1f MB, for release %s. DATA_RELEASE names it.\n",
             archive, file.size(archive) / 1e6, tag))
-if (identical(tag, DEV)) {
-  cat("\nThe first time, create the release:\n",
-      sprintf("  gh release create %s %s --prerelease --title %s --notes %s\n",
-              tag, archive, q(tag), q(notes)),
-      "\nAfter that, overwrite its archive and notes:\n",
-      sprintf("  gh release upload %s %s --clobber\n", tag, archive),
-      sprintf("  gh release edit %s --notes %s\n", tag, q(notes)),
-      "\nAn upload does not start the workflow: start it by hand,\n",
-      "  gh workflow run pages.yml\n", sep = "")
-} else {
-  cat("\nCreate the release. It is never overwritten: a refresh is a new one.\n",
-      sprintf("  gh release create %s %s --title %s --notes %s\n",
-              tag, archive, q(tag), q(notes)),
-      "\nThen commit DATA_RELEASE and push, which publishes the page.\n", sep = "")
-}
+cat(if (identical(tag, DEV)) "data-dev is overwritten by each upload.\n"
+    else "This release is never overwritten: a refresh is a new one.\n",
+    "Upload it with:  LC_ALL=en_US.UTF-8 Rscript upload_release.R\n",
+    if (!identical(tag, DEV)) "Then commit DATA_RELEASE and push, which publishes the page.\n",
+    sep = "")
