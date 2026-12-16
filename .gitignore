@@ -6,3 +6,7 @@ dashboard_files/
 *_cache/
 .Rhistory
 .Rproj.user/
+static/data/
+static/index.html
+static/index_files/
+static/.quarto/

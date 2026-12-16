@@ -1,0 +1,362 @@
+---
+title: "DATRAS surveys"
+format:
+  dashboard:
+    orientation: rows
+---
+
+# {.sidebar}
+
+```{ojs}
+//| output: false
+// The static dashboard: no R and no server behind it. The browser fetches the
+// files export_static.R writes to data/ and draws with Observable Plot. It
+// computes no statistic: every number was made by obus in build.R. What it does
+// is the drawing, and restoring the zeros of the rectangle maps (`cells`, the
+// twin of R/dash.R's cells_for()).
+// Three things Quarto's OJS (1.8) needs, each found the hard way:
+// - no `??`: its parser rejects it; use `||`;
+// - no cell of the form `x = ({...})`: it is silently left undefined, and
+//   everything that reads it fails with "x is not defined"; write a block;
+// - Quarto sizes a plot to its card only when the cell calls Plot.plot({...})
+//   with every option written out, no `...spread`. So the helpers return plot
+//   options (the *Spec functions) and each card names the options it passes.
+// Render: quarto render static/index.qmd. Serve the static/ folder over http
+// (a page opened from disk cannot fetch its data).
+
+// helpers and data that every page reads
+rows = cols => {
+  const k = Object.keys(cols || {});
+  if (!k.length) return [];
+  return Array.from({length: cols[k[0]].length},
+                    (_, i) => Object.fromEntries(k.map(c => [c, cols[c][i]])));
+}
+```
+
+```{ojs}
+//| output: false
+getJSON = path => fetch(path).then(r => {
+  if (!r.ok) throw new Error(`${path}: ${r.status}`);
+  return r.json();
+})
+```
+
+```{ojs}
+//| output: false
+index = getJSON("data/index.json")
+```
+
+```{ojs}
+//| output: false
+sq = rows(index.surveys)
+```
+
+```{ojs}
+//| output: false
+surveys = [...new Set(sq.map(d => d.Survey))].sort()
+```
+
+```{ojs}
+//| output: false
+coast = getJSON("data/coast.json").then(rows)
+```
+
+```{ojs}
+//| output: false
+// the last choices, kept across a change of survey; not reactive on purpose.
+// (A block, not `picked = ({...})`: Quarto failed to define that form.)
+picked = {
+  return {survey: "NS-IBTS", quarter: 1, species: "Gadus morhua"};
+}
+```
+
+```{ojs}
+//| output: false
+// --- the drawing -------------------------------------------------------------
+dx = 1
+dy = 0.5   // ICES rectangles: build.R uses dr_add_cell()'s default size
+
+// the zeros of the rectangle maps: every rectangle and year fished in which
+// the species has no row caught none (R/dash.R's cells_for())
+cells = {
+  const caught = new Map(rows(spData.cells).map(d => [`${d.Year}|${d.cell_lon}|${d.cell_lat}`, d]));
+  return rows(sqData.cells_hauls).map(d => {
+    const c = caught.get(`${d.Year}|${d.cell_lon}|${d.cell_lat}`);
+    return {...d, n_present: c ? c.n_present : 0, p: c ? c.p : 0, cpue: c ? c.cpue : 0};
+  });
+}
+
+sumHauls = (data, by) => d3.flatRollup(data, v => d3.sum(v, d => d.n_hauls), d => d.Year, d => d[by])
+  .map(([Year, key, n_hauls]) => ({Year, [by]: key, n_hauls}))
+
+magma = (label, domain) => ({scheme: "magma", reverse: true, legend: true, label, domain})
+
+seriesSpec = (data, value, label) => ({
+  marginLeft: 50,
+  x: {label: "Year", tickFormat: "d"}, y: {label, grid: true},
+  marks: [
+    Plot.areaY(data, {x: "Year", y1: "lower", y2: "upper", fill: "#999", fillOpacity: 0.3}),
+    Plot.lineY(data, {x: "Year", y: value}),
+    Plot.dot(data, {x: "Year", y: value, r: 1.5, fill: "black"})
+  ]
+})
+
+// rows ordered by the first year they appear, earliest at the top; the height
+// follows the number of rows (a card's height would squeeze them under the legend)
+tileSpec = (data, by, value, label) => {
+  const first = d3.rollup(data, v => d3.min(v, d => d.Year), d => d[by]);
+  const order = [...first.keys()].sort((a, b) => first.get(a) - first.get(b));
+  return {
+    marginLeft: 70, height: 60 + 16 * Math.max(order.length, 3),
+    x: {label: "Year", tickFormat: "d"}, y: {domain: order, label: by},
+    color: magma(label),
+    marks: [Plot.barX(data, {x1: d => d.Year - 0.5, x2: d => d.Year + 0.5, y: by,
+                             fill: value, stroke: "white", strokeWidth: 0.2})]
+  };
+}
+
+// one panel a year, wrapped eight to a row, on one shared scale; the height
+// follows the number of rows of panels, and the card scrolls
+lengthSpec = data => {
+  const years = [...new Set(data.map(d => d.Year))].sort((a, b) => a - b);
+  const ncol = 8, at = new Map(years.map((y, i) => [y, i]));
+  const fx = y => at.get(y) % ncol, fy = y => Math.floor(at.get(y) / ncol);
+  return {
+    marginLeft: 50, height: 70 + 80 * Math.max(Math.ceil(years.length / ncol), 1),
+    fx: {axis: null, padding: 0.05}, fy: {axis: null, padding: 0.1},
+    x: {label: "length (cm), lower end of the class"}, y: {label: "numbers per hour per haul", ticks: 3},
+    marks: [
+      Plot.frame({stroke: "#ccc"}),
+      Plot.lineY(data, {x: "length_cm", y: "n_hour", fx: d => fx(d.Year), fy: d => fy(d.Year), stroke: "#4b2991"}),
+      Plot.text(years, {fx, fy, text: y => `${y}`, frameAnchor: "top-left", dx: 3, dy: 3, fontSize: 9})
+    ]
+  };
+}
+
+mapFrame = data => {
+  const [x0, x1] = d3.extent(data, d => d.cell_lon), [y0, y1] = d3.extent(data, d => d.cell_lat);
+  return {x: {domain: [x0 - dx, x1 + dx], label: "longitude"},
+          y: {domain: [y0 - dy, y1 + dy], label: "latitude"},
+          aspectRatio: 1 / Math.cos((y0 + y1) / 2 * Math.PI / 180)};
+}
+
+land = Plot.line(coast, {x: "lon", y: "lat", z: "id", fill: "#cccccc", stroke: "#808080",
+                         strokeWidth: 0.4, clip: true})
+
+// the maps take the card's width; their height follows from aspectRatio, so a
+// card passes `height: undefined` to override the card's height
+mapTileSpec = (data, value, label, domain) => ({
+  ...mapFrame(data),
+  color: magma(label, domain),
+  marks: [land,
+          Plot.rect(data, {x1: d => d.cell_lon - dx / 2, x2: d => d.cell_lon + dx / 2,
+                           y1: d => d.cell_lat - dy / 2, y2: d => d.cell_lat + dy / 2,
+                           fill: value, clip: true})]
+})
+
+// a small series in each rectangle, as obus's autoplot() draws it: one point a
+// year, the latest in red, on one height scale (the 95th percentile, or 1 for
+// a probability) shared by every rectangle
+glyphSpec = (data, value, label) => {
+  data = data.filter(d => d[value] != null);
+  const [ya, yb] = d3.extent(data, d => d.Year), span = Math.max(yb - ya, 1);
+  let top = value === "p" ? 1 : d3.quantile(data, 0.95, d => d[value]);
+  if (!(top > 0)) top = 1;
+  const pts = data.map(d => ({
+    x: d.cell_lon - dx * 0.45 + 0.9 * dx * (d.Year - ya) / span,
+    y: d.cell_lat - dy * 0.45 + 0.9 * dy * Math.min(d[value], top) / top,
+    when: d.Year === yb ? `${yb}` : `${ya}-${yb - 1}`
+  }));
+  return {
+    ...mapFrame(data),
+    color: {domain: [`${ya}-${yb - 1}`, `${yb}`], range: ["#377EB8", "#E41A1C"], legend: true},
+    caption: `Point height: ${label}, same scale in every rectangle (top = ${d3.format(".3")(top)})`,
+    marks: [land, Plot.dot(pts, {x: "x", y: "y", r: 0.8, fill: "when", clip: true})]
+  };
+}
+```
+
+```{ojs}
+viewof survey = Inputs.select(surveys, {label: "Survey", value: picked.survey})
+```
+
+```{ojs}
+viewof quarter = {
+  const qs = sq.filter(d => d.Survey === survey).map(d => d.Quarter);
+  return Inputs.select(qs, {label: "Quarter", value: qs.includes(picked.quarter) ? picked.quarter : qs[0]});
+}
+```
+
+```{ojs}
+viewof species = {
+  const names = speciesList.map(d => d.latin);
+  const share = new Map(speciesList.map(d => [d.latin, d.share]));
+  return Inputs.select(names, {
+    label: "Species (share of hauls that caught it)",
+    value: names.includes(picked.species) ? picked.species : names[0],
+    format: x => `${x} (${(100 * share.get(x)).toPrecision(2)}%)`
+  });
+}
+```
+
+```{ojs}
+viewof yearFrom = Inputs.range(yearSpan, {label: "From year", step: 1, value: yearSpan[0]})
+```
+
+```{ojs}
+viewof yearTo = Inputs.range(yearSpan, {label: "To year", step: 1, value: yearSpan[1]})
+```
+
+```{ojs}
+viewof byGear = Inputs.toggle({label: "Split catch per hour by gear", value: false})
+```
+
+```{ojs}
+//| output: false
+{ picked.survey = survey; picked.quarter = quarter; picked.species = species; }
+sqId = sq.find(d => d.Survey === survey && d.Quarter === quarter).id
+sqData = getJSON(`data/${sqId}.json`)
+speciesList = rows(sqData.species)
+haulRows = rows(sqData.hauls)
+yearSpan = d3.extent(haulRows, d => d.Year)
+spFile = speciesList.find(d => d.latin === species)?.file
+spData = getJSON(`data/${sqId}/${spFile}.json`)
+inYears = d => d.Year >= yearFrom && d.Year <= yearTo
+```
+
+```{ojs}
+md`Hauls with HaulValidity ${index.meta.haul_validity.filter(v => v !== "N").join(" or ")}.${
+  index.meta.haul_validity.includes("N")
+    ? ` BITS also counts its N stations ("no oxygen"), as ICES's BITS index does: a zero catch entered where the bottom water had no oxygen, often without a tow. They count as hauls that caught nothing.`
+    : ""}
+
+Built ${index.meta.built} with obus ${index.meta.obus} from \`${index.meta.source}\`.`
+```
+
+# Trends
+
+## Row {height=55%}
+
+```{ojs}
+//| title: "Numbers per hour: from the submitted TotalNumber, hauls without the species as zero"
+{
+  const s = byGear
+    ? tileSpec(rows(spData.cpue_gear).filter(inYears), "Gear", "cpue", "numbers per hour")
+    : seriesSpec(rows(spData.cpue).filter(inYears), "cpue", "numbers per hour");
+  return Plot.plot({height: s.height, marginLeft: s.marginLeft, x: s.x, y: s.y, color: s.color, marks: s.marks});
+}
+```
+
+```{ojs}
+//| title: "Probability of capture: share of hauls that caught it"
+{
+  const s = seriesSpec(rows(spData.occurrence).filter(inYears), "p", "probability of capture");
+  return Plot.plot({marginLeft: s.marginLeft, x: s.x, y: s.y, color: s.color, marks: s.marks});
+}
+```
+
+## Row {height=45%}
+
+```{ojs}
+//| title: "Hauls per year by gear: a change of gear can make a trend"
+{
+  const s = tileSpec(sumHauls(haulRows.filter(inYears), "Gear"), "Gear", "n_hauls", "hauls");
+  return Plot.plot({height: s.height, marginLeft: s.marginLeft, x: s.x, y: s.y, color: s.color, marks: s.marks});
+}
+```
+
+```{ojs}
+//| title: "Species recorded per year: a jump is the survey recording more, not species arriving"
+Plot.plot({
+  marginLeft: 50,
+  x: {label: "Year", tickFormat: "d"}, y: {label: "species recorded", grid: true},
+  marks: [Plot.rectY(rows(sqData.recorded).filter(inYears),
+                     {x: "Year", y: "n_species", interval: 1, fill: "#595959", inset: 0.5})]
+})
+```
+
+# Lengths
+
+```{ojs}
+//| title: "Numbers per hour per haul at length, from the length measurements (1 cm classes, lower end)"
+{
+  const s = lengthSpec(rows(spData.length).filter(inYears));
+  return Plot.plot({height: s.height, marginLeft: s.marginLeft, fx: s.fx, fy: s.fy, x: s.x, y: s.y, marks: s.marks});
+}
+```
+
+# Maps
+
+## {.toolbar}
+
+```{ojs}
+viewof mapYear = {
+  const ys = [...new Set(rows(sqData.cells_hauls).map(d => d.Year))].sort((a, b) => b - a);
+  return Inputs.select(ys, {label: "Year of the one-year maps", value: ys[0], format: y => `${y}`});
+}
+```
+
+## Row
+
+```{ojs}
+//| title: "Numbers per hour by rectangle, one year"
+{
+  const d = cells.filter(d => d.Year === mapYear);
+  if (!d.length) return md`No hauls in ${mapYear}.`;
+  const s = mapTileSpec(d, "cpue", "numbers per hour");
+  return Plot.plot({height: undefined, x: s.x, y: s.y, aspectRatio: s.aspectRatio, color: s.color, caption: s.caption, marks: s.marks});
+}
+```
+
+```{ojs}
+//| title: "Probability of capture by rectangle, one year"
+{
+  const d = cells.filter(d => d.Year === mapYear);
+  if (!d.length) return md`No hauls in ${mapYear}.`;
+  const s = mapTileSpec(d, "p", "probability of capture", [0, 1]);
+  return Plot.plot({height: undefined, x: s.x, y: s.y, aspectRatio: s.aspectRatio, color: s.color, caption: s.caption, marks: s.marks});
+}
+```
+
+## Row
+
+```{ojs}
+//| title: "Numbers per hour in each rectangle, year by year"
+{
+  const s = glyphSpec(cells.filter(inYears), "cpue", "numbers per hour");
+  return Plot.plot({height: undefined, x: s.x, y: s.y, aspectRatio: s.aspectRatio, color: s.color, caption: s.caption, marks: s.marks});
+}
+```
+
+```{ojs}
+//| title: "Probability of capture in each rectangle, year by year"
+{
+  const s = glyphSpec(cells.filter(inYears), "p", "probability of capture");
+  return Plot.plot({height: undefined, x: s.x, y: s.y, aspectRatio: s.aspectRatio, color: s.color, caption: s.caption, marks: s.marks});
+}
+```
+
+# The survey
+
+## Row {height=50%}
+
+```{ojs}
+//| title: "Hauls per year by country"
+{
+  const s = tileSpec(sumHauls(haulRows.filter(inYears), "Country"), "Country", "n_hauls", "hauls");
+  return Plot.plot({height: s.height, marginLeft: s.marginLeft, x: s.x, y: s.y, color: s.color, marks: s.marks});
+}
+```
+
+## Row {height=50%}
+
+```{ojs}
+//| title: "Species in this survey and quarter"
+Inputs.table(speciesList, {
+  columns: ["latin", "n_present", "n_hauls", "share", "first_year", "last_year"],
+  header: {latin: "Species", n_present: "Hauls that caught it", n_hauls: "Hauls",
+           share: "Share", first_year: "First year", last_year: "Last year"},
+  format: {share: x => x.toFixed(3), first_year: x => x, last_year: x => x},
+  rows: 15
+})
+```

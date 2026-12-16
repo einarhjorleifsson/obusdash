@@ -1,0 +1,114 @@
+# export_static.R — the built tables as small JSON files for the static page.
+#
+# The static dashboard (static/index.qmd) draws in the browser and needs no R:
+# it fetches one file when a survey and quarter are picked, and one more when a
+# species is. This script cuts data/*.parquet (from build.R) into those files.
+# It computes nothing: every number was made by obus in build.R.
+#
+#   static/data/index.json             surveys and quarters, provenance
+#   static/data/coast.json             the coastline, for the maps
+#   static/data/<SQ>.json              per survey and quarter: hauls, the
+#                                      rectangles fished, species list,
+#                                      species recorded per year
+#   static/data/<SQ>/<n>.json          per species in it: catch per hour (also
+#                                      by gear), probability of capture,
+#                                      lengths, the rectangles where caught
+#
+# Run from the repository's root, after build.R:  Rscript export_static.R
+
+suppressPackageStartupMessages(library(dplyr))
+
+src <- "data"
+out <- file.path("static", "data")
+unlink(out, recursive = TRUE)
+dir.create(out, recursive = TRUE)
+
+read <- function(nm) arrow::read_parquet(file.path(src, paste0(nm, ".parquet")))
+meta <- readRDS(file.path(src, "meta.rds"))
+hauls       <- read("hauls")
+cpue        <- read("cpue")
+cpue_gear   <- read("cpue_gear")
+occurrence  <- read("occurrence")
+lengths     <- read("length")
+cells       <- read("cells")
+cells_hauls <- read("cells_hauls")
+species     <- read("species")
+
+# columns, not rows: {"Year": [...], "cpue": [...]}. Measures to four
+# significant digits, which is what a plot can show; counts exactly. The
+# parquet files store counts as doubles, and four significant digits would
+# write 20,883 hauls as 20,880, so a double column that holds only whole
+# numbers is written as an integer first.
+as_counts <- function(x) {
+  if (is.data.frame(x)) {
+    whole <- vapply(x, function(v) is.double(v) && all(is.na(v) | (v == round(v) & abs(v) < 2e9)),
+                    logical(1))
+    x[whole] <- lapply(x[whole], as.integer)
+    x
+  } else if (is.list(x)) lapply(x, as_counts) else x
+}
+put <- function(x, path) {
+  jsonlite::write_json(as_counts(x), path, dataframe = "columns", digits = I(4),
+                       na = "null", auto_unbox = TRUE)
+}
+sq_id <- function(s, q) paste0(gsub("[^A-Za-z0-9-]", "_", s), "_Q", q)
+
+sq <- distinct(hauls, Survey, Quarter) |>
+  arrange(Survey, Quarter) |>
+  mutate(id = sq_id(Survey, Quarter))
+
+put(list(meta = list(obus = meta$obus, source = basename(meta$source),
+                     built = format(meta$built, "%Y-%m-%d"),
+                     haul_validity = meta$haul_validity),
+         surveys = sq),
+    file.path(out, "index.json"))
+
+# the coastline around the DATRAS surveys, as polygons (maps, as autoplot uses)
+w <- maps::map("world", xlim = c(-40, 45), ylim = c(25, 82), fill = TRUE, plot = FALSE)
+piece <- cumsum(is.na(w$x))
+coast <- tibble(id = piece, lon = round(w$x, 3), lat = round(w$y, 3)) |>
+  filter(!is.na(lon))
+put(coast, file.path(out, "coast.json"))
+
+# the species files, by survey, quarter and species
+species <- species |>
+  group_by(Survey, Quarter) |>
+  mutate(file = row_number()) |>
+  ungroup()
+key <- function(x) paste(x$Survey, x$Quarter, x$latin, sep = "\r")
+by_key <- function(x, drop) split(select(x, -all_of(drop)), key(x))
+drop <- c("Survey", "Quarter", "latin")
+parts <- list(cpue       = by_key(cpue, drop),
+              cpue_gear  = by_key(cpue_gear, drop),
+              occurrence = by_key(occurrence, drop),
+              length     = by_key(lengths, drop),
+              cells      = by_key(select(cells, -n_hauls), drop))
+
+recorded <- occurrence |>
+  filter(n_present > 0) |>
+  count(Survey, Quarter, Year, name = "n_species")
+
+n_files <- 0L
+for (i in seq_len(nrow(sq))) {
+  s <- sq$Survey[i]; q <- sq$Quarter[i]; id <- sq$id[i]
+  sp <- filter(species, Survey == s, Quarter == q)
+  put(list(
+    hauls       = filter(hauls, Survey == s, Quarter == q) |> select(-Survey, -Quarter),
+    cells_hauls = filter(cells_hauls, Survey == s, Quarter == q) |> select(-Survey, -Quarter),
+    recorded    = filter(recorded, Survey == s, Quarter == q) |> select(-Survey, -Quarter),
+    species     = select(sp, -Survey, -Quarter)
+  ), file.path(out, paste0(id, ".json")))
+
+  dir.create(file.path(out, id))
+  for (j in seq_len(nrow(sp))) {
+    k <- paste(s, q, sp$latin[j], sep = "\r")
+    put(lapply(parts, function(p) p[[k]] %||% data.frame()),
+        file.path(out, id, paste0(sp$file[j], ".json")))
+    n_files <- n_files + 1L
+  }
+}
+
+f <- list.files(out, recursive = TRUE, full.names = TRUE)
+message(sprintf("%d species files, %d files in all, %.1f MB; largest %.0f KB (%s)",
+                n_files, length(f), sum(file.size(f)) / 1e6,
+                max(file.size(f)) / 1e3, basename(f[which.max(file.size(f))])))
