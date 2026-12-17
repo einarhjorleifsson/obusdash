@@ -5,7 +5,7 @@ An interactive dashboard of the ICES DATRAS trawl surveys, built on
 species, and see catch per hour and probability of capture by year, length
 distributions, maps by ICES rectangle and by tow, and the survey's hauls. Each
 plot can be copied or saved as a picture that cites its data. The static
-page leads; the Shiny version is a step behind it.
+page leads; the Shiny version draws the same plots in R.
 
 ```bash
 Rscript build.R            # pre-compute the tables into data/ (about 15 minutes)
@@ -36,7 +36,7 @@ command line. It does not start the workflow; `upload_release.R` prints the
 line that does. In the repository's settings, Pages takes its source from
 GitHub Actions.
 
-Building needs R with obus, arrow, jsonlite, shiny, DT and maps, and Quarto 1.4
+Building needs R with obus, arrow, jsonlite, shiny, DT, maps and svglite, and Quarto 1.4
 or later; the static page was checked on Quarto 1.8, which the workflow uses.
 Viewing it needs a browser with a network connection, for Observable Plot and
 d3.

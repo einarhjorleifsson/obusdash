@@ -25,7 +25,9 @@ means.
   with the ggplot2 helpers in `R/draw.R`, the twins of the static page's.
   Clicking a row of the species table picks that species. Run it with
   `quarto serve dashboard.qmd`. That re-renders when the `.qmd` changes but
-  reads `R/` only at startup, so restart it after editing `R/draw.R`.
+  reads `R/` only at startup, so restart it after editing `R/draw.R`. The
+  plots draw °, ≥ and –, which R in a C locale (started with no `LANG`) draws
+  as dots, so the setup sets a UTF-8 character locale when it has none.
 - **`export_static.R`** cuts `data/` into small JSON files in `static/data/`
   (gitignored): one index, one coastline, one file per survey and quarter, and
   one per species within it; and in each survey and quarter's folder its tows
@@ -56,8 +58,7 @@ means.
 
 - **Two pages, one layout.** A change to what a page shows goes into both
   `static/index.qmd` and `dashboard.qmd` with `R/draw.R`. The static page is
-  the one published, so it leads. The Shiny page is one step behind it (see
-  Next).
+  the one published, so it leads.
 - **Every number comes from an obus verb.** The dashboard filters the stored
   tables and adds up haul counts. It computes no statistic of its own, so
   obus's rules hold here unchanged: the zeros, `DataType` and the
@@ -194,7 +195,10 @@ evenly over 1 cm classes, for display only, was proposed to obus on
 **Export.** Copy, PNG and SVG build one SVG from the card. Copy writes a PNG to
 the clipboard; where the browser refuses (the Claude app's browser pane does),
 it saves the PNG instead. PNG and SVG were checked there; Copy not yet in an
-ordinary browser.
+ordinary browser. On the Shiny page the same buttons are download links: the
+server draws the plot again with `ggsave()` at the size it is shown, with the
+card's title and the same caption (PNG at twice the resolution, SVG through
+svglite), and Copy puts that PNG on the clipboard.
 
 Checked on 2026-12-16 against R for three survey, quarter and species
 combinations: the rectangles restored in the browser, and the catch per hour
@@ -240,9 +244,6 @@ checked on, and deploys `static/`. It needs no R.
 
 ## Next
 
-- Port to the Shiny page what the static page gained on 2026-12-17: the
-  Lengths forms and trim, the map bubbles and tows, the Trends form, and
-  export.
 - Not yet ported to the static page: clicking a row of the species table to
   pick that species.
 - Proposed to obus on 2026-12-17, not decided: a bootstrap interval for

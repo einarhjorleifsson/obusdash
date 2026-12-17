@@ -3,6 +3,41 @@ title: "DATRAS surveys"
 format:
   dashboard:
     orientation: rows
+    include-in-header:
+      text: |
+        <style>
+        /* Copy, PNG and SVG on every plot card, shown on hover, as on the static page */
+        .card .tools { position: absolute; top: 4px; right: 8px; display: flex; gap: 3px;
+                       opacity: 0; transition: opacity .15s; z-index: 5; }
+        .card:hover .tools, .card .tools:focus-within { opacity: 1; }
+        @media (hover: none) { .card .tools { opacity: 1; } }
+        .card .tools a, .card .tools button { font-size: 11px; line-height: 1; padding: 3px 7px;
+                       color: #333; border: 1px solid #c8c8c8; border-radius: 3px; cursor: pointer;
+                       background: rgba(255,255,255,.94); text-decoration: none; }
+        .card .tools a:hover, .card .tools button:hover { background: #e9eef6; }
+        .toolbar .shiny-input-container { width: auto !important; margin-right: 1rem; }
+        </style>
+        <script>
+        // Copy: the card's PNG (from its download link) to the clipboard; where
+        // the browser refuses, the PNG is saved instead.
+        function dashFlash(btn, text) {
+          const old = btn.dataset.label || btn.textContent;
+          btn.dataset.label = old; btn.textContent = text;
+          setTimeout(() => { btn.textContent = old; }, 1400);
+        }
+        async function dashCopy(btn, id) {
+          const a = document.getElementById(id + "_png");
+          if (!a || !a.href) return;
+          try {
+            const png = fetch(a.href).then(r => r.blob()).then(b => new Blob([b], {type: "image/png"}));
+            await navigator.clipboard.write([new ClipboardItem({"image/png": png})]);
+            dashFlash(btn, "Copied");
+          } catch (e) {
+            a.click();
+            dashFlash(btn, "Saved as PNG");
+          }
+        }
+        </script>
 server: shiny
 ---
 
@@ -17,6 +52,9 @@ suppressPackageStartupMessages({
   library(shiny)
   library(obus)
 })
+# The plots draw °, ≥ and –, which a C locale (R started with no LANG) draws
+# as dots.
+if (!isTRUE(l10n_info()[["UTF-8"]])) invisible(Sys.setlocale("LC_CTYPE", "en_US.UTF-8"))
 source("R/dash.R")
 source("R/draw.R")
 
@@ -31,6 +69,8 @@ cells_hauls <- read("cells_hauls")
 cells_decade       <- read("cells_decade")
 cells_decade_hauls <- read("cells_decade_hauls")
 species_tbl <- read("species")
+tows        <- read("tows")
+tow_catch   <- read("tow_catch")
 
 # how many species each survey, quarter and year recorded
 recorded <- occurrence |>
@@ -54,6 +94,19 @@ start$sp <- if ("Gadus morhua" %in% species_choices(start$s, start$q)) "Gadus mo
   species_choices(start$s, start$q)[[1]]
 start_years <- years_of(start$s, start$q)
 start_one <- rev(sort(unique(hauls$Year[hauls$Survey == start$s & hauls$Quarter == start$q])))
+
+# A plot card's output, with Copy, PNG and SVG: each saves the plot with the
+# card's title and a caption citing DATRAS and obus (serve(), below).
+plot_card <- function(id) {
+  tagList(
+    div(class = "tools",
+        tags$button(type = "button", title = "Copy the plot as a picture",
+                    onclick = sprintf("dashCopy(this, '%s')", id), "Copy"),
+        downloadLink(paste0(id, "_png"), "PNG", title = "Save the plot as PNG"),
+        downloadLink(paste0(id, "_svg"), "SVG", title = "Save the plot as SVG")),
+    plotOutput(id)
+  )
+}
 ```
 
 # {.sidebar}
@@ -92,14 +145,14 @@ uiOutput("citation")
 
 ```{r}
 #| title: "Numbers per hour"
-plotOutput("cpue")
+plot_card("cpue")
 ```
 
 ## Row {height=50%}
 
 ```{r}
 #| title: "Share of hauls that caught it"
-plotOutput("occurrence")
+plot_card("occurrence")
 ```
 
 # Lengths
@@ -107,21 +160,25 @@ plotOutput("occurrence")
 ## {.toolbar}
 
 ```{r}
-selectInput("len_year", "Year", choices = start_one, selected = start_one[1])
+selectInput("len_year", "Year", choices = start_one, selected = start_one[1],
+            selectize = FALSE, width = "auto")
+selectInput("len_form", "Draw as", choices = LENGTH_FORMS, selectize = FALSE, width = "auto")
+selectInput("len_trim", "Longest lengths", choices = c("show all" = 0, "trim 1%" = 1, "trim 5%" = 5),
+            selectize = FALSE, width = "auto")
 ```
 
 ## Row {height=60%}
 
 ```{r}
 #| title: "Numbers per hour at length, year by year"
-plotOutput("length_heat")
+plot_card("length_main")
 ```
 
 ## Row {height=40%}
 
 ```{r}
 #| title: "The year picked"
-plotOutput("length_hist")
+plot_card("length_hist")
 ```
 
 # Maps
@@ -129,21 +186,29 @@ plotOutput("length_hist")
 ## {.toolbar}
 
 ```{r}
-radioButtons("measure", "Show", inline = TRUE,
+radioButtons("measure", "Show", inline = TRUE, selected = "cpue",
              choices = c("Share of hauls that caught it" = "p", "Numbers per hour" = "cpue"))
-selectInput("map_year", "Year", choices = start_one, selected = start_one[1])
+radioButtons("map_style", "Rectangles as", inline = TRUE, choices = c("Tiles", "Bubbles"))
+selectInput("spill", "Largest bubble", selectize = FALSE, width = "auto",
+            choices = c("within its rectangle" = "no", "spills over" = "yes"))
+selectInput("bubble_scale", "Largest bubble at the", selectize = FALSE, width = "auto",
+            choices = c("95th percentile" = "p95", "largest value" = "largest"))
+selectInput("tow_mode", "Tows (one year)", selectize = FALSE, width = "auto",
+            choices = c("Not shown", "Positions", "Catch per tow"))
+selectInput("map_year", "Year", choices = start_one, selected = start_one[1],
+            selectize = FALSE, width = "auto")
 ```
 
 ## Row
 
 ```{r}
 #| title: "By decade"
-plotOutput("map_decade")
+plot_card("map_decade")
 ```
 
 ```{r}
 #| title: "One year"
-plotOutput("map_year_plot")
+plot_card("map_year_plot")
 ```
 
 # The survey
@@ -152,19 +217,19 @@ plotOutput("map_year_plot")
 
 ```{r}
 #| title: "Hauls per year, by gear"
-plotOutput("hauls_gear")
+plot_card("hauls_gear")
 ```
 
 ```{r}
 #| title: "Hauls per year, by country"
-plotOutput("hauls_country")
+plot_card("hauls_country")
 ```
 
 ## Row {height=50%}
 
 ```{r}
 #| title: "Species recorded per year"
-plotOutput("recorded")
+plot_card("recorded")
 ```
 
 ```{r}
@@ -206,8 +271,11 @@ of <- function(x, k, species = TRUE) {
   x
 }
 
-# the width a subtitle is wrapped to
+# the size of a plot, in pixels, as the browser reports it
 px <- function(id) session$clientData[[paste0("output_", id, "_width")]]
+ph <- function(id) session$clientData[[paste0("output_", id, "_height")]]
+# how many lines a wrapped subtitle takes
+n_lines <- function(text) length(strsplit(text, "\n", fixed = TRUE)[[1]])
 
 # The year of the one-year views: the years with hauls in the range, latest
 # first. One choice on two pages, Lengths and Maps, each with its own select,
@@ -239,6 +307,12 @@ first_recorded <- reactive({
   if (length(f) && f > years_of(k$s, k$q)[1] && f >= k$y[1] && f <= k$y[2]) f else NULL
 })
 
+# the years picked in which the survey and quarter made no haul
+gaps <- reactive({
+  k <- pick()
+  setdiff(seq(k$y[1], k$y[2]), of(hauls, k, species = FALSE)$Year)
+})
+
 output$citation <- renderUI({
   k <- pick()
   d <- as.Date(meta$raw_built)
@@ -251,42 +325,119 @@ output$citation <- renderUI({
     meta$raw, k$s, k$q, k$y[1], k$y[2]))
 })
 
+# --- each plot, drawn and saved ---------------------------------------------
+TITLES <- c(cpue = "Numbers per hour", occurrence = "Share of hauls that caught it",
+            length_main = "Numbers per hour at length, year by year",
+            length_hist = "The year picked", map_decade = "By decade", map_year_plot = "One year",
+            hauls_gear = "Hauls per year, by gear", hauls_country = "Hauls per year, by country",
+            recorded = "Species recorded per year")
+
+# what a saved plot says it shows
+caption <- reactive({
+  k <- pick()
+  sprintf("%s, %s quarter %d, %d–%d. Data: ICES Database of Trawl Surveys (DATRAS), archive %s; tables by obus %s.",
+          k$sp, k$s, k$q, k$y[1], k$y[2], meta$raw, meta$obus)
+})
+
+# Draw a plot, and save it as PNG or SVG at the size it is shown, with the
+# card's title above and the caption below.
+serve <- function(id, make, height = "auto") {
+  plot <- reactive(make())
+  output[[id]] <- renderPlot(plot(), height = height)
+  for (ext in c("png", "svg")) local({
+    ext <- ext
+    output[[paste0(id, "_", ext)]] <- downloadHandler(
+      filename = function() {
+        k <- pick()
+        gsub("[/\\\\:*?\"<>|]", "-", sprintf("%s Q%d %s - %s.%s", k$s, k$q, k$sp, TITLES[[id]], ext))
+      },
+      content = function(file) {
+        w <- px(id) %||% 900
+        h <- if (is.function(height)) height() else ph(id) %||% 500
+        cap <- wrap(caption(), w)
+        p <- plot() +
+          labs(title = TITLES[[id]], caption = cap) +
+          theme(plot.title = element_text(face = "bold", size = 15),
+                plot.caption = element_text(hjust = 0, colour = "grey35", size = 10))
+        ggsave(file, p, device = ext, width = w / 72, height = (h + 30 + 14 * n_lines(cap)) / 72,
+               dpi = if (ext == "png") 144 else 72, bg = "white")
+      },
+      contentType = if (ext == "png") "image/png" else "image/svg+xml")
+  })
+}
+
 # --- Trends -----------------------------------------------------------------
-output$cpue <- renderPlot({
+serve("cpue", function() {
   k <- pick()
   f <- first_recorded()
   sub <- paste0("Mean per haul, with its 95% interval: the submitted total count per hour, ",
                 "and a haul that did not catch ", k$sp, " counts as zero.",
+                if (length(gaps())) " Grey: years the survey did not run.",
                 if (!is.null(f)) paste0(" First recorded in ", f, ": before that, a zero may be ",
                                         "the survey not recording it rather than not catching it."))
-  series_plot(of(cpue, k), "cpue", "numbers per hour", k$y, f, wrap(sub, px("cpue")))
+  series_plot(of(cpue, k), "cpue", "numbers per hour", k$y, f, wrap(sub, px("cpue")),
+              gaps(), px("cpue"))
 })
 
-output$occurrence <- renderPlot({
+serve("occurrence", function() {
   k <- pick()
+  sub <- paste0("The probability of capture, with its 95% interval.",
+                if (length(gaps())) " Grey: years the survey did not run.")
   series_plot(of(occurrence, k), "p", "share of hauls", k$y, first_recorded(),
-              "The probability of capture, with its 95% interval.")
+              wrap(sub, px("occurrence")), gaps(), px("occurrence"))
 })
 
 # --- Lengths ----------------------------------------------------------------
-output$length_heat <- renderPlot({
+len_view <- reactive({
   k <- pick()
-  d <- of(lengths, k)
-  if (!nrow(d)) return(empty_plot(sprintf("No length measurements of %s in %s quarter %d, %d–%d.",
-                                          k$sp, k$s, k$q, k$y[1], k$y[2])))
-  sub <- paste("Each column is one year's length distribution: a band rising to the right is a",
-               "year class growing. Colour on a log scale; the year picked is outlined and drawn below.")
-  length_heat(d, year(), k$y, wrap(sub, px("length_heat")))
+  length_view(of(lengths, k), of(occurrence, k), input$len_form, as.numeric(input$len_trim))
 })
 
-output$length_hist <- renderPlot({
+serve("length_main", function() {
   k <- pick()
+  v <- len_view()
+  if (!nrow(v$data)) return(empty_plot(sprintf("No length measurements of %s in %s quarter %d, %d–%d.",
+                                               k$sp, k$s, k$q, k$y[1], k$y[2])))
+  w <- px("length_main")
+  why <- if (input$len_form == "Auto") {
+    n <- round(v$typical)
+    sprintf("Drawn as %s: in a typical year %d haul%s caught it. ", tolower(v$form), n, if (n == 1) "" else "s")
+  } else ""
+  trimmed <- if (v$top < v$hi) {
+    sprintf(" Lengths above %s cm are not drawn: in no year do they hold more than %s%% of the numbers.",
+            v$top, input$len_trim)
+  } else ""
+  below <- " Below each year, the hauls that caught it (grey 0: fished, none caught)."
+  if (v$form == "Heatmap") {
+    sub <- paste0("Each column is one year's length distribution: a band rising to the right is a ",
+                  "year class growing. Colour on a log scale; the year picked is outlined and drawn below.",
+                  trimmed)
+    return(length_heat(v, year(), k$y, wrap(sub, w)))
+  }
+  if (v$form == "Marks") {
+    sub <- sprintf(paste0("%sOne mark per year and %d cm class caught, its area the numbers per hour ",
+                          "in that class (mean per haul); the year picked is darker and drawn below."),
+                   why, v$bin)
+    r <- marks_plot(v, year(), k$y, NULL, w, ph("length_main"))
+  } else {
+    sub <- sprintf(paste0("%sEach bar is the numbers per hour in a %d cm class (mean per haul), hanging ",
+                          "from the year's line, its length on a square-root scale (key, top left): a ",
+                          "year with more fish spills into the next ones, drawn over its spill. The year ",
+                          "picked is darker and drawn below."), why, v$bin)
+    r <- bars_plot(v, year(), k$y, NULL, w, ph("length_main"))
+  }
+  r$plot + labs(subtitle = wrap(paste0(sub, if (r$hauls) below, trimmed), w))
+})
+
+serve("length_hist", function() {
+  k <- pick()
+  v <- len_view()
   d <- lengths[lengths$Survey == k$s & lengths$Quarter == k$q & lengths$latin == k$sp &
                  lengths$Year == year(), ]
-  if (!nrow(d)) return(empty_plot(sprintf("No length measurements of %s in %d.", k$sp, year())))
+  if (!nrow(d) || !nrow(v$data)) return(empty_plot(sprintf("No length measurements of %s in %d.", k$sp, year())))
   sub <- sprintf(paste("Numbers per hour at length in %d, mean per haul over %d hauls;",
                        "each bar a 1 cm class from its lower end."), year(), d$n_hauls[1])
-  length_hist(d, wrap(sub, px("length_hist")))
+  length_hist(d, c(v$lo, v$top), wrap(sub, px("length_hist")))
 })
 
 # --- Maps -------------------------------------------------------------------
@@ -294,9 +445,12 @@ extent <- reactive({
   k <- pick()
   map_extent(cells_hauls[cells_hauls$Survey == k$s & cells_hauls$Quarter == k$q, ])
 })
+spill <- reactive(identical(input$spill, "yes"))
+capped <- reactive(input$measure != "p" && input$bubble_scale != "largest")
 
-output$map_decade <- renderPlot({
+serve("map_decade", function() {
   k <- pick()
+  m <- input$measure
   d <- cells_for(cells_decade, cells_decade_hauls, k$s, k$q, k$sp, "Decade")
   d <- d[d$Decade + 9 >= k$y[1] & d$Decade <= k$y[2], ]
   if (!nrow(d)) return(empty_plot("No hauls in these years."))
@@ -308,22 +462,70 @@ output$map_decade <- renderPlot({
     paste0(min(y), "–", max(y))
   }, character(1))
   d$label <- factor(lab[match(d$Decade, decs)], levels = lab)
-  sub <- paste("Each decade's hauls pooled by ICES rectangle, all of its years whatever the years",
-               "picked. A pale rectangle was fished and caught none; no rectangle, not fished.")
-  map_plot(d, input$measure, extent(), map_fill(input$measure, d), facet = "label",
-           subtitle = wrap(sub, px("map_decade")))
+  bubbles <- input$map_style == "Bubbles"
+  top <- if (m == "p") 1 else bubble_top(d$cpue, input$bubble_scale)
+  sub <- paste0("Each decade's hauls pooled by ICES rectangle, all of its years whatever the years picked. ",
+                if (bubbles) paste0("Bubble area by ",
+                                    if (m == "p") "the share of hauls that caught it" else "numbers per hour",
+                                    if (capped()) "; a ringed bubble is above the key's largest value. "
+                                    else ", the largest for the largest rectangle. "),
+                "Grey: fished, none caught; white: numbers per hour unknown; no rectangle: not fished. ",
+                "Land is drawn over the rectangles.")
+  w <- px("map_decade") %||% 600
+  sub <- wrap(sub, w)
+  g <- map_grid(length(lab), map_aspect(extent()), w - 30, (ph("map_decade") %||% 500) - 17 * n_lines(sub) - 80)
+  r_max <- cell_px(extent(), g$pw, g$ph) / 2 * (if (spill()) 1.7 else 1)
+  map_plot(d, m, extent(), map_fill(m, d), facet = "label", subtitle = sub,
+           opt = list(style = input$map_style, spill = spill(), top = top, r_max = r_max,
+                      capped = capped(), ncol = g$cols))
 })
 
-output$map_year_plot <- renderPlot({
+serve("map_year_plot", function() {
   k <- pick()
+  m <- input$measure
   all <- cells_for(cells, cells_hauls, k$s, k$q, k$sp)
   all <- all[all$Year >= k$y[1] & all$Year <= k$y[2], ]
   d <- all[all$Year == year(), ]
   if (!nrow(d)) return(empty_plot(sprintf("No hauls in %d.", year())))
-  sub <- sprintf("%d, by ICES rectangle, on the scale of every year from %d to %d.",
-                 year(), k$y[1], k$y[2])
-  map_plot(d, input$measure, extent(), map_fill(input$measure, all),
-           subtitle = wrap(sub, px("map_year_plot")))
+  pv <- m == "p"
+  mode <- input$tow_mode
+  # each tow of the year with a shoot position, its zeros restored
+  tw <- NULL
+  missing <- 0
+  if (mode != "Not shown") {
+    t <- tows[tows$Survey == k$s & tows$Quarter == k$q & tows$Year == year(), ]
+    t <- tows_for(t, tow_catch, k$s, k$q, k$sp)
+    has <- !is.na(t$lon) & !is.na(t$lat)
+    missing <- sum(!has)
+    t <- t[has, ]
+    tw <- data.frame(lon = t$lon, lat = t$lat, v = if (pv) as.numeric(t$present) else t$cpue)
+  }
+  tow_bubbles <- mode == "Catch per tow"
+  bubbles <- input$map_style == "Bubbles" && !tow_bubbles
+  top <- if (pv) 1 else bubble_top(all$cpue, input$bubble_scale)
+  tow_top <- if (tow_bubbles) (if (pv) 1 else bubble_top(tw$v, input$bubble_scale)) else NULL
+  tow_note <- switch(mode,
+    "Positions" = " Dots: where each tow was shot.",
+    "Catch per tow" = if (pv) " A dot for each tow that caught it; +, a tow that did not." else
+      sprintf(" Each tow's numbers per hour as a bubble, on the scale of the tows of %d%s; +, a tow that caught none; o, unknown.",
+              year(), if (capped()) " (ringed: above the key's largest value)" else ""),
+    "")
+  no_pos <- if (missing) sprintf(" %d tow%s of %d %s no shoot position and %s not drawn.", missing,
+                                 if (missing == 1) "" else "s", year(),
+                                 if (missing == 1) "has" else "have", if (missing == 1) "is" else "are") else ""
+  sub <- sprintf("%d, by ICES rectangle%s. Grey: fished, none caught.%s%s", year(),
+                 if (bubbles) sprintf(", bubble area on the scale of every year from %d to %d", k$y[1], k$y[2])
+                 else if (tow_bubbles) "" else sprintf(", on the scale of every year from %d to %d", k$y[1], k$y[2]),
+                 tow_note, no_pos)
+  w <- px("map_year_plot") %||% 600
+  sub <- wrap(sub, w)
+  pw <- w - 90
+  phh <- (ph("map_year_plot") %||% 500) - 17 * n_lines(sub) - 110
+  r_max <- cell_px(extent(), pw, phh) / 2 * (if (spill()) 1.7 else 1)
+  map_plot(d, m, extent(), map_fill(m, all), subtitle = sub,
+           opt = list(style = input$map_style, spill = spill(), top = top, r_max = r_max,
+                      capped = capped(), tow_mode = mode, tows = tw, tow_top = tow_top,
+                      tow_max = max(6, min(16, pw / 45))))
 })
 
 # --- The survey -------------------------------------------------------------
@@ -340,15 +542,15 @@ tile_height <- function(id, by) {
   }
 }
 
-output$hauls_gear <- renderPlot({
+serve("hauls_gear", function() {
   tile_plot(by_year("Gear"), "Gear", "A change of gear can make a trend in the catch.")
 }, height = tile_height("hauls_gear", "Gear"))
 
-output$hauls_country <- renderPlot({
+serve("hauls_country", function() {
   tile_plot(by_year("Country"), "Country")
 }, height = tile_height("hauls_country", "Country"))
 
-output$recorded <- renderPlot({
+serve("recorded", function() {
   sub <- paste("A rise is usually the survey recording more kinds of animal,",
                "not new species arriving.")
   recorded_plot(of(recorded, pick(), species = FALSE), wrap(sub, px("recorded")))
