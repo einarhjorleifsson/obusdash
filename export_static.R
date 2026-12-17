@@ -15,7 +15,7 @@
 #                                      probability of capture, lengths, the
 #                                      rectangles where caught by year and
 #                                      by decade
-#   static/data/<SQ>/tows.json         each tow: year and shoot position
+#   static/data/<SQ>/tows.json         each tow: year, shoot and haul position
 #   static/data/<SQ>/tows/<n>.json     per species: the tows that caught it,
 #                                      by their place in tows.json, and
 #                                      numbers per hour in each
@@ -123,7 +123,7 @@ for (i in seq_len(nrow(sq))) {
   ), file.path(out, paste0(id, ".json")))
 
   dir.create(file.path(out, id, "tows"), recursive = TRUE)
-  put(filter(tows, Survey == s, Quarter == q) |> select(Year, lon, lat),
+  put(filter(tows, Survey == s, Quarter == q) |> select(Year, lon, lat, any_of(c("hlon", "hlat"))),
       file.path(out, id, "tows.json"))
   for (j in seq_len(nrow(sp))) {
     k <- paste(s, q, sp$latin[j], sep = "\r")

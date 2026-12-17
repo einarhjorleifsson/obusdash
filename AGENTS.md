@@ -18,7 +18,7 @@ means.
   they were built, which is recorded in `data/meta.rds` with the options the
   build passed. Rebuild them when obus
   moves to a new tables release. Two tables are per tow, for the one-year map:
-  `tows` (each haul's year and shoot position) and `tow_catch` (each haul's
+  `tows` (each haul's year, shoot position and haul position) and `tow_catch` (each haul's
   numbers per hour from `dr_add_catch()`).
 - **`dashboard.qmd`** is a Quarto dashboard with `server: shiny`, with the
   static page's pages and layout. It reads `data/` once at startup. After that,
@@ -38,7 +38,11 @@ means.
   counts exactly; positions therefore to about 0.01°.
 - **`static/index.qmd`** is the static dashboard, drawn in the browser with
   Observable Plot. Picking a survey and quarter fetches one file, and picking a
-  species one more. Its pages: **Trends** (catch per hour and the share of
+  species one more. Its pages: **Overview**, the page a link without a page
+  opens (the user's call, 2026-12-17: catch per hour by year top left, the
+  one-year map top right, the year-by-year lengths below; the same cards as on
+  their own pages, drawn by the same functions, so they cannot drift apart;
+  the map's year is the year picked, the latest by default), **Trends** (catch per hour and the share of
   hauls that caught it, by year), **Lengths** (numbers per hour at length, year
   by year, in a form chosen by how often the species is caught, and the year
   picked), **Maps** (by decade and for one year, either measure, as tiles or
@@ -111,6 +115,17 @@ means.
   survey page, not beside each species' trend (the user's call, 2026-12-16).
   Each panel says which route its numbers come from: the submitted totals for
   catch per hour, the length measurements for lengths.
+- **Caught but not counted** (2026-12-17, from NS-IBTS Q3 *Neptunea antiqua*,
+  recorded only as present). obus leaves a haul that caught the species but
+  gave no number out of the mean, returns `n_unknown`, and where that is every
+  haul that caught it, returns no catch per hour instead of a mean over the
+  hauls that caught nothing. On Trends such a year is a pale column, not a
+  point at 0, and a year whose mean leaves out a tenth or more of the hauls
+  that caught it is an open point (its mean is too low; below a tenth it
+  cannot show, as for BTS Q3 sole, where it is at most a few per cent, and
+  only the tip gives the count). On the maps, numbers per hour, a rectangle
+  where it was caught but not counted carries a ×. The year picked on Lengths
+  says how many hauls that caught it have no measured lengths.
 - **No split of catch per hour by gear** (the user's call, 2026-12-16): the
   build makes no table by gear, and neither page offers it. Hauls by gear stay
   on The survey page.
@@ -165,7 +180,8 @@ number of columns that draws them largest.
 
 Land is drawn over the rectangles. A rectangle fished where none was caught is
 a cool grey, distinct from the land's warm grey; one whose catch per hour is
-unknown is white with an outline. Numbers per hour is the measure shown first
+unknown is white with an outline, and carries a × where the species was caught
+there but not counted. Numbers per hour is the measure shown first
 (the user's call, 2026-12-17). Rectangles can be bubbles instead of tiles:
 area proportional to the value with zero at zero, as ggplot2's
 `scale_size_area()`, one scale for every panel of a card. The largest bubble
@@ -176,6 +192,9 @@ or spills over half transparent. The one-year map can show the tows: their
 shoot positions, or each tow's numbers per hour as a bubble on the scale of
 that year's tows, with + for a tow that caught none and o for one whose rate is
 unknown; a tow with no shoot position is counted in the subtitle, not drawn.
+Each tow also gets a line from where it was shot to where it was hauled, where
+HH records both; about a fifth of hauls have no haul position, and the
+subtitle counts them.
 
 **Lengths.** The year-by-year card draws each year's length distribution as
 bars hanging from the year's line, in the manner of `DATRAS::plotVBG()`: a bar

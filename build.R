@@ -77,10 +77,12 @@ for (i in seq_len(nrow(sq))) {
   res$hauls[[i]]       <- dr_summarise_hauls(h, Survey, Quarter, Year, Gear, Country)
   res$cells_hauls[[i]] <- dr_summarise_hauls(h, Survey, Quarter, Year, cell_lon, cell_lat)
   res$cells_decade_hauls[[i]] <- dr_summarise_hauls(h, Survey, Quarter, Decade, cell_lon, cell_lat)
-  # Each tow, for the one-year map: where it was shot (missing where HH has no
-  # shoot position)
+  # Each tow, for the one-year map: where it was shot and where it was hauled
+  # (missing where HH has no such position; about a fifth of hauls have no
+  # haul position)
   res$tows[[i]] <- h |>
-    select(Survey, Quarter, Year, .id, lon = ShootLongitude, lat = ShootLatitude) |>
+    select(Survey, Quarter, Year, .id, lon = ShootLongitude, lat = ShootLatitude,
+           hlon = HaulLongitude, hlat = HaulLatitude) |>
     collect()
   if (!length(spp)) next
 

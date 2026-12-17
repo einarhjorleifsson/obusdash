@@ -13,6 +13,10 @@ theme_dash <- function() {
   ggplot2::theme_bw(base_size = 15) +
     ggplot2::theme(panel.grid.minor = ggplot2::element_blank(),
                    plot.subtitle = ggplot2::element_text(colour = "grey30", size = 13),
+                   # subtitle and key from the plot's left edge, not the
+                   # panel's: a map's panel is narrower than its card, and
+                   # text set from it runs off the card's right side
+                   plot.title.position = "plot", legend.location = "plot",
                    legend.position = "top", legend.justification = "left",
                    legend.title.position = "top",
                    legend.title = ggplot2::element_text(size = 12),
@@ -52,20 +56,31 @@ year_breaks <- function(l) {
 # drawn across a year the survey did not run (`gaps`, grey columns); a dashed
 # rule where the species was first recorded, if that is after the survey's
 # first year.
-series_plot <- function(d, value, label, years, first, subtitle, gaps = integer(), px = 800) {
-  lw <- px_lw(max(1.5, min(3, 0.35 * (px %||% 800) / (diff(years) + 1))))
+# `uncounted`: years it was caught only in hauls that gave no number, which
+# have no value and get a pale column; `hollow`: the rows whose mean leaves
+# out some hauls that caught it, drawn as an open point.
+series_plot <- function(d, value, label, years, first, subtitle, gaps = integer(), px = 800,
+                        uncounted = integer(), hollow = rep(FALSE, nrow(d))) {
+  lw <- px_lw(max(2.5, min(5, 0.5 * (px %||% 800) / (diff(years) + 1))))
   p <- ggplot2::ggplot(d, ggplot2::aes(Year, .data[[value]]))
   if (length(gaps)) {
     p <- p + ggplot2::annotate("rect", xmin = gaps - 0.5, xmax = gaps + 0.5, ymin = -Inf, ymax = Inf,
                                fill = "grey93")
   }
+  if (length(uncounted)) {
+    p <- p + ggplot2::annotate("rect", xmin = uncounted - 0.5, xmax = uncounted + 0.5,
+                               ymin = -Inf, ymax = Inf, fill = UNCOUNTED_FILL)
+  }
   p <- p +
     ggplot2::geom_linerange(ggplot2::aes(ymin = lower, ymax = upper), colour = INK, alpha = 0.55,
                             linewidth = lw, na.rm = TRUE) +
-    ggplot2::geom_point(shape = 21, fill = INK, colour = "white", stroke = 0.3,
-                        size = px_size(3.4), na.rm = TRUE) +
+    ggplot2::geom_point(data = d[!hollow, ], shape = 21, fill = INK, colour = "white", stroke = 0.4,
+                        size = px_size(4.6), na.rm = TRUE) +
+    ggplot2::geom_point(data = d[hollow, ], shape = 21, fill = "white", colour = INK, stroke = 1,
+                        size = px_size(4.6), na.rm = TRUE) +
     ggplot2::scale_x_continuous(limits = years + c(-0.5, 0.5), expand = c(0, 0), breaks = year_breaks) +
-    ggplot2::expand_limits(y = 0) +
+    # where every value is zero the axis runs to 1, not around zero
+    ggplot2::expand_limits(y = if (isTRUE(max(c(d$upper, d[[value]], 0), na.rm = TRUE) > 0)) 0 else c(0, 1)) +
     ggplot2::labs(x = NULL, y = label, subtitle = subtitle) +
     theme_dash() +
     ggplot2::theme(panel.grid.major.x = ggplot2::element_blank())
@@ -178,6 +193,8 @@ hauls_row <- function(occ, y) {
                     colour = ifelse(occ$n_present > 0, "#333333", "#bbbbbb"))
 }
 
+# years it was caught but never counted: a pale column on Trends
+UNCOUNTED_FILL <- "#efe2c2"
 SHADE <- c(`FALSE` = "#6f8fbe", `TRUE` = "#1f3a66")   # other years, the year picked
 
 # Each year's distribution on its side, hanging from the year's line, its
@@ -391,6 +408,8 @@ map_plot <- function(d, measure, e, fill, facet = NULL, subtitle = NULL, opt = l
   rect <- ggplot2::aes(xmin = cell_lon - dx / 2, xmax = cell_lon + dx / 2,
                        ymin = cell_lat - dy / 2, ymax = cell_lat + dy / 2)
   unknown <- d[is.na(v), ]
+  # caught but not counted: a cross on the rectangle
+  uncounted <- unknown[unknown$n_present > 0, ]
   zero <- d[!is.na(v) & v == 0, ]
   pos <- d[!is.na(v) & v > 0, ]
   tows <- opt$tows
@@ -403,7 +422,8 @@ map_plot <- function(d, measure, e, fill, facet = NULL, subtitle = NULL, opt = l
     ggplot2::geom_rect(data = zero, rect, fill = ZERO_GREY, colour = "white", linewidth = 0.15)
   if (cell_bubbles || tow_bubbles) {
     p <- p + ggplot2::geom_rect(data = pos, rect, fill = UNDER_BUBBLE, colour = "white", linewidth = 0.15)
-  } else {
+  } else if (nrow(pos)) {
+    # no colour key where nothing has a value to colour
     p <- p +
       ggplot2::geom_rect(data = pos, ggplot2::aes(xmin = cell_lon - dx / 2, xmax = cell_lon + dx / 2,
                                                   ymin = cell_lat - dy / 2, ymax = cell_lat + dy / 2,
@@ -413,6 +433,16 @@ map_plot <- function(d, measure, e, fill, facet = NULL, subtitle = NULL, opt = l
   }
   p <- p + ggplot2::geom_polygon(data = WORLD, ggplot2::aes(long, lat, group = group),
                                  fill = LAND[["fill"]], colour = LAND[["colour"]], linewidth = 0.2)
+  if (nrow(uncounted) && !tow_bubbles) {
+    p <- p + ggplot2::geom_point(data = uncounted, ggplot2::aes(cell_lon, cell_lat), shape = 4,
+                                 size = px_size(3.2), stroke = 0.9, colour = INK)
+  }
+  # each tow as a line from where it was shot to where it was hauled
+  if (!is.null(tows) && !is.null(tows$hlon)) {
+    p <- p + ggplot2::geom_segment(data = tows[!is.na(tows$hlon) & !is.na(tows$hlat), ],
+                                   ggplot2::aes(lon, lat, xend = hlon, yend = hlat),
+                                   colour = "#555555", alpha = 0.7, linewidth = px_lw(1))
+  }
   if (cell_bubbles) {
     pos <- pos[order(-pos[[measure]]), ]
     p <- p +

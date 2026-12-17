@@ -449,22 +449,33 @@ yearsNotSurveyed = (from, to) => {
 // that nothing is drawn across a year the survey did not run (grey columns); a
 // dashed rule where the species was first recorded, if that is after the
 // survey's first year
-seriesPlot = (data, value, label, xDomain, first, tip, w, h, gaps = []) => Plot.plot({
+// `uncounted`: years it was caught only in hauls that gave no number, which
+// have no value and get a pale column; `hollow`: the rows whose mean leaves
+// out some hauls that caught it, drawn as an open point.
+// Where every value is zero the scale would have no height, and a zero
+// interval would fill it: the axis then runs to 1.
+seriesPlot = (data, value, label, xDomain, first, tip, w, h, gaps = [], uncounted = [], hollow = () => false) => Plot.plot({
   width: w, height: h, style: font,
   marginLeft: 56, marginRight: 16, marginTop: first ? 28 : 18,
   x: {label: null, tickFormat: "d", domain: xDomain},
-  y: {label, grid: true, zero: true},
+  y: {label, grid: true, zero: true,
+      ...(d3.max(data, d => Math.max(d.upper ?? 0, d[value] ?? 0)) > 0 ? {} : {domain: [0, 1]})},
   marks: [
     Plot.rect(gaps, {x1: d => d - 0.5, x2: d => d + 0.5, fill: "#ececec"}),
+    Plot.rect(uncounted, {x1: d => d - 0.5, x2: d => d + 0.5, fill: uncountedFill}),
     first ? Plot.ruleX([first], {stroke: "#666", strokeWidth: 1.5, strokeDasharray: "6,4"}) : null,
     first ? Plot.text([first], {x: d => d, frameAnchor: "top", dy: -12, textAnchor: "start", dx: 4,
                                 fill: "#555", text: d => `first recorded ${d}`}) : null,
     Plot.ruleX(data, {x: "Year", y1: "lower", y2: "upper", stroke: ink, strokeOpacity: 0.55,
-                      strokeWidth: Math.max(1.5, Math.min(3, 0.35 * w / (xDomain[1] - xDomain[0])))}),
-    Plot.dot(data, {x: "Year", y: value, r: 3, fill: ink, stroke: "white", strokeWidth: 0.8}),
-    Plot.tip(data, Plot.pointerX({x: "Year", y: value, title: tip}))
+                      strokeWidth: Math.max(2.5, Math.min(5, 0.5 * w / (xDomain[1] - xDomain[0])))}),
+    Plot.dot(data.filter(d => !hollow(d)), {x: "Year", y: value, r: 4.2, fill: ink, stroke: "white", strokeWidth: 1}),
+    Plot.dot(data.filter(hollow), {x: "Year", y: value, r: 4.2, fill: "white", stroke: ink, strokeWidth: 1.8}),
+    Plot.tip(data, Plot.pointerX({x: "Year", y: d => d[value] ?? 0, title: tip}))
   ]
 })
+
+// years it was caught but never counted: a pale column on Trends, × on maps
+uncountedFill = "#efe2c2"
 
 // rows ordered by the first year they appear, earliest at the top, each at
 // most 24px high, so that a single row is a strip and not the whole card
@@ -514,7 +525,8 @@ mapGrid = (n, a, w, h, gap, mx, my) => {
 
 lonLat = d => `${Math.abs(d.cell_lon)}°${d.cell_lon < 0 ? "W" : "E"} ${d.cell_lat}°N`
 
-cellTip = d => `${lonLat(d)}\ncaught in ${d.n_present} of ${d.n_hauls} hauls (${d3.format(".0%")(d.p)})\nnumbers per hour: ${fmt(d.cpue)}`
+cellTip = d => `${lonLat(d)}\ncaught in ${d.n_present} of ${d.n_hauls} hauls (${d3.format(".0%")(d.p)})\nnumbers per hour: ${
+  d.cpue == null && d.n_present > 0 ? "not counted" : fmt(d.cpue)}`
 
 // one colour scale for every panel of a card: a share runs 0 to 1; numbers per
 // hour on a square-root scale up to the 95th percentile of the rectangles
@@ -587,13 +599,16 @@ bubbleKey = (top, rMax, label, fmtV, w, capped) => {
 
 // One map. Rectangles as tiles coloured by the value, or as bubbles sized by
 // it (opt.style); a rectangle fished where none was caught is grey, one whose
-// catch per hour is unknown is white. Land is drawn over the rectangles. On
-// the one-year map, the tows: their positions, or each tow's catch as a bubble.
+// catch per hour is unknown is white, with a × where it was caught but not
+// counted. Land is drawn over the rectangles. On the one-year map, the tows:
+// their positions, or each tow's catch as a bubble, each with a line from
+// where it was shot to where it was hauled, where both are recorded.
 mapPanel = (data, value, color, e, pw, ph, label, axes, opt = {}) => {
   const fr = mapFrame(e, pw, ph, axes);
   const rect = {x1: d => d.cell_lon - dx / 2, x2: d => d.cell_lon + dx / 2,
                 y1: d => d.cell_lat - dy / 2, y2: d => d.cell_lat + dy / 2, clip: true};
   const unknown = data.filter(d => d[value] == null), zero = data.filter(d => d[value] === 0);
+  const uncounted = unknown.filter(d => d.n_present > 0);
   const pos = data.filter(d => d[value] > 0);
   const towBubbles = opt.towMode === "Catch per tow" && opt.tows;
   const cellBubbles = opt.style === "Bubbles" && !towBubbles;
@@ -618,6 +633,12 @@ mapPanel = (data, value, color, e, pw, ph, label, axes, opt = {}) => {
         : Plot.rect(pos, {...rect, fill: value, stroke: "white", strokeWidth: 0.4}),
       Plot.line(coast, {x: "lon", y: "lat", z: "id", fill: land.fill, stroke: land.stroke,
                         strokeWidth: 0.5, clip: true}),
+      Plot.dot(towBubbles ? [] : uncounted, {x: "cell_lon", y: "cell_lat", symbol: "times", r: 3.2, stroke: ink,
+                           strokeWidth: 1.3, clip: true}),
+      opt.towMode && opt.towMode !== "Not shown"
+        ? Plot.link(tows.filter(d => d.hlon != null && d.hlat != null),
+                    {x1: "lon", y1: "lat", x2: "hlon", y2: "hlat", stroke: "#555", strokeWidth: 1,
+                     strokeOpacity: 0.7, clip: true}) : null,
       cellBubbles ? Plot.dot(pos.slice().sort((a, b) => b[value] - a[value]),
                              {x: "cell_lon", y: "cell_lat", r: value, fill: ink, clip: true,
                               fillOpacity: opt.spill ? 0.55 : 0.85, stroke: "white", strokeWidth: 0.5}) : null,
@@ -645,23 +666,27 @@ mapPanel = (data, value, color, e, pw, ph, label, axes, opt = {}) => {
 }
 
 // each tow of one year with a shoot position: for the species, numbers per
-// hour, or for the share of hauls, whether it caught it. A tow with no stored
-// row caught none, and its numbers per hour are 0; build.R stores the rows
-// where it was caught or where the rate is not defined (null), as obus gives
-// them. `missing`: the year's tows with no shoot position.
+// hour, or for the share of hauls, whether it caught it; and where it was
+// hauled (hlon, hlat), where recorded. A tow with no stored row caught none,
+// and its numbers per hour are 0; build.R stores the rows where it was caught
+// or where the rate is not defined (null), as obus gives them. `missing`: the
+// year's tows with no shoot position; `noHaul`: those drawn with no haul
+// position.
 towRows = (pos, caught, year, measure) => {
   if (!pos) return null;
   const at = new Map(caught && caught.i ? caught.i.map((i, k) => [i, k]) : []);
   const out = [];
-  let missing = 0;
+  let missing = 0, noHaul = 0;
   pos.forEach((d, i) => {
     if (d.Year !== year) return;
     if (d.lon == null || d.lat == null) { missing++; return; }
+    if (d.hlon == null || d.hlat == null) noHaul++;
     const k = at.get(i);
     const v = k == null ? 0 : measure === "p" ? (caught.present[k] ? 1 : 0) : caught.cpue[k];
-    out.push({lon: d.lon, lat: d.lat, v});
+    out.push({lon: d.lon, lat: d.lat, hlon: d.hlon, hlat: d.hlat, v});
   });
   out.missing = missing;
+  out.noHaul = noHaul;
   return out;
 }
 ```
@@ -749,6 +774,101 @@ lenView = {
   const top = cut != null && cut < hi ? cut : hi;
   return {form, bin, data, occ, typical, lo, hi, top, spread};
 }
+// The cards that more than one page shows, the Overview among them: each
+// draws into the card of the cell that calls it, so it takes that cell's
+// invalidation.
+cpueCard = invalidation => {
+  const data = rows(spData.cpue).filter(inYears);
+  const first = firstRecorded >= yearFrom && firstRecorded <= yearTo ? firstRecorded : null;
+  const gaps = yearsNotSurveyed(yearFrom, yearTo);
+  // caught but never counted: no number in any haul that caught it
+  const uncounted = data.filter(d => d.cpue == null && d.n_unknown > 0).map(d => d.Year);
+  // open only where it can show: a tenth or more of the hauls that caught it
+  // gave no number (the tip gives the count wherever there are any)
+  const caught = new Map(rows(spData.occurrence).map(d => [d.Year, d.n_present]));
+  const partial = d => d.cpue != null && d.n_unknown > 0 && d.n_unknown >= 0.1 * (caught.get(d.Year) || 0);
+  const sub = `Mean per haul, with its 95% bootstrap interval: the submitted total count per hour, and a haul that did not catch ${species} counts as zero.${
+    gaps.length ? " Grey: years the survey did not run." : ""}${
+    uncounted.length ? ` Pale: ${uncounted.length === 1 ? "a year" : "years"} it was caught but not counted (only that it was there was recorded), so the numbers per hour are unknown.` : ""}${
+    data.some(partial) ? " Open: a tenth or more of the hauls that caught it gave no number and are left out, so the mean is too low." : ""}${
+    first ? ` First recorded in ${first}: before that, a zero may be the survey not recording it rather than not catching it.` : ""}`;
+  const tip = d => d.cpue == null && d.n_unknown > 0
+    ? `${d.Year}: caught in ${d.n_unknown} haul${d.n_unknown === 1 ? "" : "s"}, not counted\nnumbers per hour unknown\n${d.n_hauls} hauls`
+    : `${d.Year}: ${fmt(d.cpue)} per hour\n95% interval ${fmt(d.lower)} to ${fmt(d.upper)}\n${d.n_hauls} hauls${
+        d.n_unknown > 0 ? `, of which ${d.n_unknown} caught it but gave no number` : ""}`;
+  return fit((w, h) => withSub(sub,
+    seriesPlot(data, "cpue", "numbers per hour", [yearFrom - 0.5, yearTo + 0.5], first, tip, w, h - 24, gaps,
+               uncounted, partial)),
+    invalidation);
+}
+lengthCard = invalidation => {
+  const v = lenView;
+  if (!v.data.length) return empty(`No length measurements of ${species} in ${survey} quarter ${quarter}, ${yearFrom}–${yearTo}.`);
+  const why = lenForm === "Auto"
+    ? `Drawn as ${v.form.toLowerCase()}: in a typical year ${d3.format(".0f")(v.typical)} haul${Math.round(v.typical) === 1 ? "" : "s"} caught it. ` : "";
+  const trimmed = v.top < v.hi
+    ? ` Lengths above ${v.top} cm are not drawn: in no year do they hold more than ${lenTrim}% of the numbers.` : "";
+  const below = p => p.hauls ? " Below each year, the hauls that caught it (grey 0: fished, none caught)." : "";
+  if (v.form === "Marks") {
+    const sub = `${why}One mark per year and ${v.bin} cm class caught, its area the numbers per hour in that class (mean per haul); the year picked is darker and drawn below.`;
+    return fit((w, h) => { const p = marksPlot(v, year, yearFrom, yearTo, w, h - 40);
+                           return withSub(sub + below(p) + trimmed + v.spread, p); }, invalidation);
+  }
+  if (v.form !== "Heatmap") {
+    const sub = `${why}Each bar is the numbers per hour in a ${v.bin} cm class (mean per haul), hanging from the year's line, its length on a square-root scale (key, top left): a year with more fish spills into the next ones, a white line marking how far. The year picked is darker and drawn below.`;
+    return fit((w, h) => { const p = barsPlot(v, year, yearFrom, yearTo, w, h - 40);
+                           return withSub(sub + below(p) + trimmed + v.spread, p); }, invalidation);
+  }
+  const data = v.data;
+  const sub = `Each column is one year's length distribution: a band rising to the right is a year class growing. Colour on a log scale; the year picked is outlined and drawn below.${trimmed}${v.spread}`;
+  const tip = d => `${d.Year}, ${d.length_cm} to ${d.length_cm + 1} cm\n${fmt(d.n_hour)} per hour`;
+  return fit((w, h) => withSub(sub, Plot.plot({
+    width: w, height: h - 24, style: font, marginLeft: 50, marginRight: 16,
+    x: {label: null, tickFormat: "d", domain: [yearFrom - 0.5, yearTo + 0.5]},
+    y: {label: "length (cm)", domain: [v.lo, v.top]},
+    color: {type: "log", scheme: "magma", reverse: true, legend: true, tickFormat: "~g",
+            label: "numbers per hour, log scale"},
+    marks: [
+      Plot.rect(data, {x1: d => d.Year - 0.5, x2: d => d.Year + 0.5, clip: true,
+                       y1: "length_cm", y2: d => d.length_cm + 1, fill: "n_hour"}),
+      Plot.rect([year], {x1: d => d - 0.5, x2: d => d + 0.5, fill: "none", stroke: "#222", strokeWidth: 1.5}),
+      Plot.tip(data, Plot.pointer({x: "Year", y: d => d.length_cm + 0.5, title: tip}))
+    ]
+  })), invalidation);
+}
+yearMapCard = invalidation => {
+  const all = cells.filter(inYears), data = all.filter(d => d.Year === year);
+  if (!data.length) return empty(`No hauls in ${year}.`);
+  const color = mapColor(measure, all);
+  const pv = measure === "p";
+  const fmtV = pv ? d3.format(".0%") : v => `${fmt(v)} per hour`;
+  const tows = towMode === "Not shown" ? null : towRows(haulPos, haulCatch, year, measure);
+  const towBubbles = towMode === "Catch per tow" && tows;
+  const bubbles = mapStyle === "Bubbles" && !towBubbles;
+  const capped = !pv && bubbleScale !== "largest";
+  const top = pv ? 1 : bubbleTop(all.map(d => d.cpue), bubbleScale);
+  const towTop = towBubbles ? (pv ? 1 : bubbleTop(tows.map(d => d.v), bubbleScale)) : null;
+  const line = tows && tows.length > tows.noHaul ? ", a line to where it was hauled" : "";
+  const towNote = towMode !== "Not shown" && !tows ? " The tows could not be loaded." :
+    towMode === "Positions" ? ` Dots: where each tow was shot${line}.` :
+    towBubbles ? (pv ? " A dot for each tow that caught it; +, a tow that did not." :
+                   ` Each tow's numbers per hour as a bubble at where it was shot${line}, on the scale of the tows of ${year}${capped ? " (ringed: above the key's largest value)" : ""}; +, a tow that caught none; o, unknown.`) : "";
+  const noPos = tows && tows.missing ? ` ${tows.missing} tow${tows.missing === 1 ? "" : "s"} of ${year} ${tows.missing === 1 ? "has" : "have"} no shoot position and ${tows.missing === 1 ? "is" : "are"} not drawn.` : "";
+  const noHaul = tows && tows.noHaul && tows.length > tows.noHaul ? ` ${tows.noHaul} ${tows.noHaul === 1 ? "has" : "have"} no haul position.` : "";
+  const uncounted = !pv && !towBubbles && data.some(d => d.cpue == null && d.n_present > 0) ? " ×: caught, but not counted." : "";
+  const sub = `The year picked, by ICES rectangle${bubbles ? `, bubble area on the scale of every year from ${yearFrom} to ${yearTo}` : towBubbles ? "" : `, on the scale of every year from ${yearFrom} to ${yearTo}`}. Grey: fished, none caught.${uncounted}${towNote}${noPos}${noHaul}`;
+  return fit((w, h) => {
+    const g = mapGrid(1, mapAspect(extent), w, h - 90, 0, 70, 30);
+    const towMax = Math.max(6, Math.min(16, g.pw / 45));
+    const key = towBubbles
+      ? (pv ? html`<div style="height:8px"></div>` : bubbleKey(towTop, towMax, "numbers per hour in a tow", fmtV, w, capped))
+      : bubbles ? bubbleKey(top, bubbleMax(mapFrame(extent, g.pw, g.ph, true), spill), pv ? "share of hauls that caught it" : "numbers per hour", fmtV, w, capped)
+      : pv || all.some(d => d.cpue > 0) ? mapLegend(color, w) : html`<div style="height:8px"></div>`;
+    return html`<div><div class="sub">${sub}</div>${key}${
+      mapPanel(data, measure, color, extent, g.pw, g.ph, `${year}`, true,
+               {style: mapStyle, spill, top, towMode, tows, towTop, towMax})}</div>`;
+  }, invalidation);
+}
 // the address now: what is shown, and the toolbars' choices where they are
 // not the default; the page stays in the hash
 {
@@ -798,24 +918,34 @@ md`**Data:** ICES Database of Trawl Surveys (DATRAS), archive of ${
 Open data under the ICES Data Policy, which asks that they be cited.`
 ```
 
+# Overview
+
+## Row {height=50%}
+
+```{ojs}
+//| title: "Numbers per hour"
+cpueCard(invalidation)
+```
+
+```{ojs}
+//| title: "One year"
+yearMapCard(invalidation)
+```
+
+## Row {height=50%}
+
+```{ojs}
+//| title: "Numbers per hour at length, year by year"
+lengthCard(invalidation)
+```
+
 # Trends
 
 ## Row {height=50%}
 
 ```{ojs}
 //| title: "Numbers per hour"
-{
-  const data = rows(spData.cpue).filter(inYears);
-  const first = firstRecorded >= yearFrom && firstRecorded <= yearTo ? firstRecorded : null;
-  const gaps = yearsNotSurveyed(yearFrom, yearTo);
-  const sub = `Mean per haul, with its 95% bootstrap interval: the submitted total count per hour, and a haul that did not catch ${species} counts as zero.${
-    gaps.length ? " Grey: years the survey did not run." : ""}${
-    first ? ` First recorded in ${first}: before that, a zero may be the survey not recording it rather than not catching it.` : ""}`;
-  const tip = d => `${d.Year}: ${fmt(d.cpue)} per hour\n95% interval ${fmt(d.lower)} to ${fmt(d.upper)}\n${d.n_hauls} hauls`;
-  return fit((w, h) => withSub(sub,
-    seriesPlot(data, "cpue", "numbers per hour", [yearFrom - 0.5, yearTo + 0.5], first, tip, w, h - 24, gaps)),
-    invalidation);
-}
+cpueCard(invalidation)
 ```
 
 ## Row {height=50%}
@@ -857,41 +987,7 @@ viewof lenTrim = Inputs.select([0, 1, 5], {label: "Longest lengths", value: from
 
 ```{ojs}
 //| title: "Numbers per hour at length, year by year"
-{
-  const v = lenView;
-  if (!v.data.length) return empty(`No length measurements of ${species} in ${survey} quarter ${quarter}, ${yearFrom}–${yearTo}.`);
-  const why = lenForm === "Auto"
-    ? `Drawn as ${v.form.toLowerCase()}: in a typical year ${d3.format(".0f")(v.typical)} haul${Math.round(v.typical) === 1 ? "" : "s"} caught it. ` : "";
-  const trimmed = v.top < v.hi
-    ? ` Lengths above ${v.top} cm are not drawn: in no year do they hold more than ${lenTrim}% of the numbers.` : "";
-  const below = p => p.hauls ? " Below each year, the hauls that caught it (grey 0: fished, none caught)." : "";
-  if (v.form === "Marks") {
-    const sub = `${why}One mark per year and ${v.bin} cm class caught, its area the numbers per hour in that class (mean per haul); the year picked is darker and drawn below.`;
-    return fit((w, h) => { const p = marksPlot(v, year, yearFrom, yearTo, w, h - 40);
-                           return withSub(sub + below(p) + trimmed + v.spread, p); }, invalidation);
-  }
-  if (v.form !== "Heatmap") {
-    const sub = `${why}Each bar is the numbers per hour in a ${v.bin} cm class (mean per haul), hanging from the year's line, its length on a square-root scale (key, top left): a year with more fish spills into the next ones, a white line marking how far. The year picked is darker and drawn below.`;
-    return fit((w, h) => { const p = barsPlot(v, year, yearFrom, yearTo, w, h - 40);
-                           return withSub(sub + below(p) + trimmed + v.spread, p); }, invalidation);
-  }
-  const data = v.data;
-  const sub = `Each column is one year's length distribution: a band rising to the right is a year class growing. Colour on a log scale; the year picked is outlined and drawn below.${trimmed}${v.spread}`;
-  const tip = d => `${d.Year}, ${d.length_cm} to ${d.length_cm + 1} cm\n${fmt(d.n_hour)} per hour`;
-  return fit((w, h) => withSub(sub, Plot.plot({
-    width: w, height: h - 24, style: font, marginLeft: 50, marginRight: 16,
-    x: {label: null, tickFormat: "d", domain: [yearFrom - 0.5, yearTo + 0.5]},
-    y: {label: "length (cm)", domain: [v.lo, v.top]},
-    color: {type: "log", scheme: "magma", reverse: true, legend: true, tickFormat: "~g",
-            label: "numbers per hour, log scale"},
-    marks: [
-      Plot.rect(data, {x1: d => d.Year - 0.5, x2: d => d.Year + 0.5, clip: true,
-                       y1: "length_cm", y2: d => d.length_cm + 1, fill: "n_hour"}),
-      Plot.rect([year], {x1: d => d - 0.5, x2: d => d + 0.5, fill: "none", stroke: "#222", strokeWidth: 1.5}),
-      Plot.tip(data, Plot.pointer({x: "Year", y: d => d.length_cm + 0.5, title: tip}))
-    ]
-  })), invalidation);
-}
+lengthCard(invalidation)
 ```
 
 ## Row {height=40%}
@@ -903,7 +999,9 @@ viewof lenTrim = Inputs.select([0, 1, 5], {label: "Longest lengths", value: from
   // few fish is a flat line, and the heatmap above already gives the context
   const data = rows(spData.length).filter(d => d.Year === year);
   if (!data.length) return empty(`No length measurements of ${species} in ${year}.`);
+  const nu = data[0].n_unknown || 0;
   const sub = `Numbers per hour at length in ${year}, mean per haul over ${data[0].n_hauls} hauls; each bar a 1 cm class from its lower end.${
+    nu ? ` ${nu} haul${nu === 1 ? "" : "s"} that caught it ${nu === 1 ? "has" : "have"} no measured lengths and ${nu === 1 ? "is" : "are"} left out, so the bars are too low.` : ""}${
     d3.max(data, d => d.share_spread) > 0 ? " Some of this year's lengths were recorded in classes wider than 1 cm, spread evenly over their 1 cm classes." : ""}`;
   const tip = d => `${d.length_cm} to ${d.length_cm + 1} cm\n${fmt(d.n_hour)} per hour`;
   return fit((w, h) => withSub(sub, Plot.plot({
@@ -985,12 +1083,14 @@ viewof year = {
   const sub = `Each decade's hauls pooled by ICES rectangle, all of its years whatever the years picked. ${
     bubbles ? `Bubble area by ${measure === "p" ? "the share of hauls that caught it" : "numbers per hour"}${
       capped ? "; a ringed bubble is above the key's largest value" : ", the largest for the largest rectangle"}. ` : ""
-  }Grey: fished, none caught; white: numbers per hour unknown; no rectangle: not fished. Land is drawn over the rectangles.`;
+  }Grey: fished, none caught; white: numbers per hour unknown${
+    measure !== "p" && data.some(d => d.cpue == null && d.n_present > 0) ? ", × where it was caught but not counted" : ""
+  }; no rectangle: not fished. Land is drawn over the rectangles.`;
   return fit((w, h) => {
     const g = mapGrid(decades.length, mapAspect(extent), w, h - 90, 6, 2, 2);
     const key = bubbles
       ? bubbleKey(top, bubbleMax(mapFrame(extent, g.pw, g.ph, false), spill), measure === "p" ? "share of hauls that caught it" : "numbers per hour", fmtV, w, capped)
-      : mapLegend(color, w);
+      : measure === "p" || data.some(d => d.cpue > 0) ? mapLegend(color, w) : html`<div style="height:8px"></div>`;
     return html`<div><div class="sub">${sub}</div>${key}<div style="display:grid;grid-template-columns:repeat(${g.cols}, ${g.pw}px);gap:6px">${
       decades.map(dec => mapPanel(data.filter(d => d.Decade === dec), measure, color, extent, g.pw, g.ph, label(dec), false,
                                   {style: mapStyle, spill, top}))
@@ -1001,36 +1101,7 @@ viewof year = {
 
 ```{ojs}
 //| title: "One year"
-{
-  const all = cells.filter(inYears), data = all.filter(d => d.Year === year);
-  if (!data.length) return empty(`No hauls in ${year}.`);
-  const color = mapColor(measure, all);
-  const pv = measure === "p";
-  const fmtV = pv ? d3.format(".0%") : v => `${fmt(v)} per hour`;
-  const tows = towMode === "Not shown" ? null : towRows(haulPos, haulCatch, year, measure);
-  const towBubbles = towMode === "Catch per tow" && tows;
-  const bubbles = mapStyle === "Bubbles" && !towBubbles;
-  const capped = !pv && bubbleScale !== "largest";
-  const top = pv ? 1 : bubbleTop(all.map(d => d.cpue), bubbleScale);
-  const towTop = towBubbles ? (pv ? 1 : bubbleTop(tows.map(d => d.v), bubbleScale)) : null;
-  const towNote = towMode !== "Not shown" && !tows ? " The tows could not be loaded." :
-    towMode === "Positions" ? " Dots: where each tow was shot." :
-    towBubbles ? (pv ? " A dot for each tow that caught it; +, a tow that did not." :
-                   ` Each tow's numbers per hour as a bubble, on the scale of the tows of ${year}${capped ? " (ringed: above the key's largest value)" : ""}; +, a tow that caught none; o, unknown.`) : "";
-  const noPos = tows && tows.missing ? ` ${tows.missing} tow${tows.missing === 1 ? "" : "s"} of ${year} ${tows.missing === 1 ? "has" : "have"} no shoot position and ${tows.missing === 1 ? "is" : "are"} not drawn.` : "";
-  const sub = `The year picked, by ICES rectangle${bubbles ? `, bubble area on the scale of every year from ${yearFrom} to ${yearTo}` : towBubbles ? "" : `, on the scale of every year from ${yearFrom} to ${yearTo}`}. Grey: fished, none caught.${towNote}${noPos}`;
-  return fit((w, h) => {
-    const g = mapGrid(1, mapAspect(extent), w, h - 90, 0, 70, 30);
-    const towMax = Math.max(6, Math.min(16, g.pw / 45));
-    const key = towBubbles
-      ? (pv ? html`<div style="height:8px"></div>` : bubbleKey(towTop, towMax, "numbers per hour in a tow", fmtV, w, capped))
-      : bubbles ? bubbleKey(top, bubbleMax(mapFrame(extent, g.pw, g.ph, true), spill), pv ? "share of hauls that caught it" : "numbers per hour", fmtV, w, capped)
-      : mapLegend(color, w);
-    return html`<div><div class="sub">${sub}</div>${key}${
-      mapPanel(data, measure, color, extent, g.pw, g.ph, `${year}`, true,
-               {style: mapStyle, spill, top, towMode, tows, towTop, towMax})}</div>`;
-  }, invalidation);
-}
+yearMapCard(invalidation)
 ```
 
 # The survey
