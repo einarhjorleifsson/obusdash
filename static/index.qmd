@@ -90,10 +90,47 @@ coast = getJSON("data/coast.json").then(rows)
 ```{ojs}
 //| output: false
 // the last choices, kept across a change of survey; not reactive on purpose.
+// The first are the link's, if it has them.
 // (A block, not `picked = ({...})`: Quarto failed to define that form.)
 picked = {
-  return {survey: "NS-IBTS", quarter: 1, species: "Gadus morhua"};
+  return {survey: linkIn.survey || "NS-IBTS", quarter: +linkIn.quarter || 1,
+          species: linkIn.species || "Gadus morhua"};
 }
+// --- the address -----------------------------------------------------------
+// A link carries what is shown (?survey=SP-PORC&quarter=3&species=Capros+aper,
+// and the page in the hash, #lengths), so that it can be sent to someone. It
+// is read once, when the page opens: each control takes its first value from
+// it, if the control offers that value. The years apply to the first survey
+// shown only (linkYears, emptied as they are used). The Shiny page reads and
+// writes the same names.
+linkIn = {
+  const o = {};
+  for (const [k, v] of new URLSearchParams(location.search)) o[k] = v;
+  return o;
+}
+linkYears = {
+  return {from: linkIn.from, to: linkIn.to, year: linkIn.year};
+}
+// the choices of several words, by a short name in the address
+linkNames = {
+  return {
+    form: [["auto", "Auto"], ["bars1", "Bars, 1 cm classes"], ["bars5", "Bars, 5 cm classes"],
+           ["marks", "Marks"], ["heatmap", "Heatmap"]],
+    rect: [["tiles", "Tiles"], ["bubbles", "Bubbles"]],
+    spill: [["no", false], ["yes", true]],
+    scale: [["p95", "95th percentile"], ["largest", "largest"]],
+    tows: [["none", "Not shown"], ["positions", "Positions"], ["catch", "Catch per tow"]]
+  };
+}
+// a control's first value: the link's, if the control offers it, else its default
+fromLink = (key, options, fallback) => {
+  const v = linkIn[key];
+  if (v == null) return fallback;
+  const x = linkNames[key] ? (linkNames[key].find(d => d[0] === v) || [])[1] : v;
+  const hit = options.find(o => String(o) === String(x));
+  return hit === undefined ? fallback : hit;
+}
+shortName = (key, value) => linkNames[key].find(d => d[1] === value)[0]
 ```
 
 ```{ojs}
@@ -621,7 +658,8 @@ towRows = (pos, caught, year, measure) => {
 ```
 
 ```{ojs}
-viewof survey = Inputs.select(surveys, {label: "Survey", value: picked.survey})
+viewof survey = Inputs.select(surveys, {label: "Survey",
+                                         value: surveys.includes(picked.survey) ? picked.survey : "NS-IBTS"})
 ```
 
 ```{ojs}
@@ -644,11 +682,21 @@ viewof species = {
 ```
 
 ```{ojs}
-viewof yearFrom = Inputs.range(yearSpan, {label: "From year", step: 1, value: yearSpan[0]})
+viewof yearFrom = {
+  const v = +linkYears.from;
+  delete linkYears.from;
+  return Inputs.range(yearSpan, {label: "From year", step: 1,
+                                 value: v >= yearSpan[0] && v <= yearSpan[1] ? v : yearSpan[0]});
+}
 ```
 
 ```{ojs}
-viewof yearTo = Inputs.range(yearSpan, {label: "To year", step: 1, value: yearSpan[1]})
+viewof yearTo = {
+  const v = +linkYears.to;
+  delete linkYears.to;
+  return Inputs.range(yearSpan, {label: "To year", step: 1,
+                                 value: v >= yearSpan[0] && v <= yearSpan[1] ? v : yearSpan[1]});
+}
 ```
 
 ```{ojs}
@@ -691,6 +739,25 @@ lenView = {
   const top = cut != null && cut < hi ? cut : hi;
   return {form, bin, data, occ, typical, lo, hi, top};
 }
+// the address now: what is shown, and the toolbars' choices where they are
+// not the default; the page stays in the hash
+{
+  const q = new URLSearchParams();
+  q.set("survey", survey);
+  q.set("quarter", quarter);
+  q.set("species", species);
+  if (yearFrom !== yearSpan[0]) q.set("from", yearFrom);
+  if (yearTo !== yearSpan[1]) q.set("to", yearTo);
+  if (year !== yearsInRange[0]) q.set("year", year);
+  if (lenForm !== "Auto") q.set("form", shortName("form", lenForm));
+  if (lenTrim) q.set("trim", lenTrim);
+  if (measure !== "cpue") q.set("show", measure);
+  if (mapStyle !== "Tiles") q.set("rect", shortName("rect", mapStyle));
+  if (spill) q.set("spill", "yes");
+  if (bubbleScale !== "95th percentile") q.set("scale", shortName("scale", bubbleScale));
+  if (towMode !== "Not shown") q.set("tows", shortName("tows", towMode));
+  history.replaceState(history.state, "", `${location.pathname}?${q}${location.hash}`);
+}
 // what a saved plot says it shows
 {
   window.dashCaption = `${species}, ${survey} quarter ${quarter}, ${yearFrom}–${yearTo}. Data: ICES Database of Trawl Surveys (DATRAS), archive ${index.meta.raw}; tables by obus ${index.meta.obus}.`;
@@ -704,7 +771,9 @@ md`Hauls counted: valid hauls (HaulValidity ${index.meta.haul_validity.filter(v 
     ? `, and in BITS its no-oxygen stations (N), zero catches recorded where the bottom water had no oxygen, as ICES's BITS index counts them`
     : ""}.
 
-Built ${index.meta.built} with obus ${index.meta.obus}${index.meta.obus_sha ? ` (${index.meta.obus_sha})` : ""} from \`${index.meta.source}\`.`
+Built ${index.meta.built} with obus ${index.meta.obus}${index.meta.obus_sha ? ` (${index.meta.obus_sha})` : ""} from \`${index.meta.source}\`.
+
+The page's address holds what it shows: copy it to send this view.`
 ```
 
 ```{ojs}
@@ -763,12 +832,14 @@ Inputs.bind(Inputs.select(yearsInRange, {label: "Year", format: y => `${y}`}), v
 ```
 
 ```{ojs}
-viewof lenForm = Inputs.select(["Auto", "Bars, 1 cm classes", "Bars, 5 cm classes", "Marks", "Heatmap"],
-                               {label: "Draw as"})
+viewof lenForm = {
+  const forms = ["Auto", "Bars, 1 cm classes", "Bars, 5 cm classes", "Marks", "Heatmap"];
+  return Inputs.select(forms, {label: "Draw as", value: fromLink("form", forms, "Auto")});
+}
 ```
 
 ```{ojs}
-viewof lenTrim = Inputs.select([0, 1, 5], {label: "Longest lengths",
+viewof lenTrim = Inputs.select([0, 1, 5], {label: "Longest lengths", value: fromLink("trim", [0, 1, 5], 0),
                                            format: v => v ? `trim ${v}%` : "show all"})
 ```
 
@@ -845,29 +916,39 @@ viewof lenTrim = Inputs.select([0, 1, 5], {label: "Longest lengths",
 
 ```{ojs}
 viewof measure = Inputs.radio(new Map([["Share of hauls that caught it", "p"], ["Numbers per hour", "cpue"]]),
-                              {label: "Show", value: "cpue"})
+                              {label: "Show", value: fromLink("show", ["p", "cpue"], "cpue")})
 ```
 
 ```{ojs}
-viewof mapStyle = Inputs.radio(["Tiles", "Bubbles"], {label: "Rectangles as", value: "Tiles"})
+viewof mapStyle = Inputs.radio(["Tiles", "Bubbles"], {label: "Rectangles as",
+                                                       value: fromLink("rect", ["Tiles", "Bubbles"], "Tiles")})
 ```
 
 ```{ojs}
-viewof spill = Inputs.select([false, true], {label: "Largest bubble",
+viewof spill = Inputs.select([false, true], {label: "Largest bubble", value: fromLink("spill", [false, true], false),
                                              format: v => v ? "spills over" : "within its rectangle"})
 ```
 
 ```{ojs}
 viewof bubbleScale = Inputs.select(["95th percentile", "largest"], {label: "Largest bubble at the",
+                                   value: fromLink("scale", ["95th percentile", "largest"], "95th percentile"),
                                    format: v => v === "largest" ? "largest value" : "95th percentile"})
 ```
 
 ```{ojs}
-viewof towMode = Inputs.select(["Not shown", "Positions", "Catch per tow"], {label: "Tows (one year)"})
+viewof towMode = {
+  const modes = ["Not shown", "Positions", "Catch per tow"];
+  return Inputs.select(modes, {label: "Tows (one year)", value: fromLink("tows", modes, "Not shown")});
+}
 ```
 
 ```{ojs}
-viewof year = Inputs.select(yearsInRange, {label: "Year", value: yearsInRange[0], format: y => `${y}`})
+viewof year = {
+  const v = +linkYears.year;
+  delete linkYears.year;
+  return Inputs.select(yearsInRange, {label: "Year", value: yearsInRange.includes(v) ? v : yearsInRange[0],
+                                      format: y => `${y}`});
+}
 ```
 
 ## Row

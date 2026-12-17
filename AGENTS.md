@@ -200,6 +200,20 @@ server draws the plot again with `ggsave()` at the size it is shown, with the
 card's title and the same caption (PNG at twice the resolution, SVG through
 svglite), and Copy puts that PNG on the clipboard.
 
+**The link.** A page's address holds what it shows, so that a view can be
+sent: always the survey, quarter and species
+(`?survey=SP-PORC&quarter=3&species=Capros+aper`); the years, the one-year
+views' year and each toolbar choice only where they are not the default
+(`from`, `to`, `year`, `form`, `trim`, `show`, `rect`, `spill`, `scale`,
+`tows`, the choices of several words by a short name); and the page in the
+hash that Quarto keeps (`#lengths`). The address is read once, when the page
+opens. A value a control does not offer is ignored, and the years apply to
+the first survey shown only. Both pages read and write the same names, so a
+link from either opens the same view on the other. On the Shiny page the
+survey and quarter are set first and the controls that depend on them take
+the link's values when those arrive. A link does not pin the data: it opens on
+whatever release the page serves.
+
 Checked on 2026-12-16 against R for three survey, quarter and species
 combinations: the rectangles restored in the browser, and the catch per hour
 by year, agree with `cells_for()` and the stored tables, to the four digits

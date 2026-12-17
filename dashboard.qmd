@@ -25,6 +25,13 @@ format:
           btn.dataset.label = old; btn.textContent = text;
           setTimeout(() => { btn.textContent = old; }, 1400);
         }
+        // the address: what the page shows, sent by the server (dash-address);
+        // the page stays in the hash
+        document.addEventListener("DOMContentLoaded", function () {
+          Shiny.addCustomMessageHandler("dash-address", function (q) {
+            history.replaceState(history.state, "", location.pathname + (q ? "?" + q : "") + location.hash);
+          });
+        });
         async function dashCopy(btn, id) {
           const a = document.getElementById(id + "_png");
           if (!a || !a.href) return;
@@ -95,6 +102,12 @@ start$sp <- if ("Gadus morhua" %in% species_choices(start$s, start$q)) "Gadus mo
 start_years <- years_of(start$s, start$q)
 start_one <- rev(sort(unique(hauls$Year[hauls$Survey == start$s & hauls$Quarter == start$q])))
 
+# The choices of several words, by their short name in a link: the static
+# page's names (linkNames), so that a link opens the same view on either page.
+LINK <- list(form = stats::setNames(LENGTH_FORMS, c("auto", "bars1", "bars5", "marks", "heatmap")),
+             rect = c(tiles = "Tiles", bubbles = "Bubbles"),
+             tows = c(none = "Not shown", positions = "Positions", catch = "Catch per tow"))
+
 # A plot card's output, with Copy, PNG and SVG: each saves the plot with the
 # card's title and a caption citing DATRAS and obus (serve(), below).
 plot_card <- function(id) {
@@ -133,6 +146,7 @@ cat(sprintf("\n\nBuilt %s with obus %s%s from `%s`.\n",
             format(meta$built, "%Y-%m-%d"), meta$obus,
             if (is.null(meta$obus_sha) || is.na(meta$obus_sha)) "" else sprintf(" (%s)", meta$obus_sha),
             basename(meta$source)))
+cat("\n\nThe page's address holds what it shows: copy it to send this view.\n")
 ```
 
 ```{r}
@@ -240,10 +254,66 @@ DT::DTOutput("species_table")
 ```{r}
 #| context: server
 
+# --- the link ---------------------------------------------------------------
+# A link carries what is shown, in the static page's names
+# (?survey=SP-PORC&quarter=3&species=Capros+aper; the page in the hash). It is
+# read once, when the session starts. The survey and quarter it asks for are
+# set first; each control that depends on them takes the link's value once
+# they have arrived, and only a value it offers.
+link <- list2env(parseQueryString(isolate(session$clientData$url_search) %||% ""))
+link_take <- function(k, ok) {
+  v <- link[[k]]
+  if (is.null(v)) return(NULL)
+  rm(list = k, envir = link)
+  if (k %in% names(LINK)) v <- unname(LINK[[k]][v])
+  i <- match(v, as.character(ok))
+  if (is.na(i)) NULL else ok[[i]]
+}
+target <- local({
+  s  <- if (isTRUE(link$survey %in% surveys)) link$survey else start$s
+  qs <- quarters_of(s)
+  q  <- suppressWarnings(as.integer(link$quarter))
+  list(s = s, q = if (isTRUE(q %in% qs)) q else if (start$q %in% qs) start$q else qs[1])
+})
+arrived <- function(s = input$survey, q = input$quarter) {
+  identical(s, target$s) && identical(as.integer(q), target$q)
+}
+# the link's years, if both lie in the survey's
+link_years <- function(yr) {
+  y <- suppressWarnings(as.integer(c(link_take("from", yr[1]:yr[2]) %||% yr[1],
+                                     link_take("to", yr[1]:yr[2]) %||% yr[2])))
+  if (y[1] <= y[2]) y else yr
+}
+
+observeEvent(TRUE, once = TRUE, {
+  if (target$s != start$s) {
+    updateSelectInput(session, "survey", selected = target$s)
+  } else if (target$q != start$q) {
+    updateSelectInput(session, "quarter", selected = target$q)
+  } else {
+    sp <- link_take("species", species_choices(start$s, start$q))
+    if (!is.null(sp)) updateSelectizeInput(session, "species", selected = sp)
+    y <- link_years(start_years)
+    if (!identical(y, as.integer(start_years))) updateSliderInput(session, "years", value = y)
+  }
+  set <- function(id, v, f = updateSelectInput) if (!is.null(v)) f(session, id, selected = v)
+  set("len_form", link_take("form", LENGTH_FORMS))
+  set("len_trim", link_take("trim", c("0", "1", "5")))
+  set("measure", link_take("show", c("p", "cpue")), updateRadioButtons)
+  set("map_style", link_take("rect", c("Tiles", "Bubbles")), updateRadioButtons)
+  set("spill", link_take("spill", c("no", "yes")))
+  set("bubble_scale", link_take("scale", c("p95", "largest")))
+  set("tow_mode", link_take("tows", unname(LINK$tows)))
+})
+
 # --- the pickers depend on one another --------------------------------------
 observeEvent(input$survey, {
   qs  <- quarters_of(input$survey)
-  sel <- if (isolate(input$quarter) %in% qs) isolate(input$quarter) else qs[1]
+  sel <- if (identical(input$survey, target$s) && !is.null(link$quarter)) {
+    link_take("quarter", qs)
+  }
+  sel <- sel %||% if (identical(input$survey, target$s) && target$q %in% qs) target$q
+  sel <- sel %||% if (isolate(input$quarter) %in% qs) isolate(input$quarter) else qs[1]
   updateSelectInput(session, "quarter", choices = qs, selected = sel)
 }, ignoreInit = TRUE)
 
@@ -251,10 +321,13 @@ observeEvent(list(input$survey, input$quarter), {
   q <- as.integer(input$quarter)
   req(q %in% quarters_of(input$survey))
   ch  <- species_choices(input$survey, q)
-  sel <- if (isolate(input$species) %in% ch) isolate(input$species) else ch[[1]]
+  yr  <- years_of(input$survey, q)
+  here <- arrived(input$survey, q)
+  sel <- if (here) link_take("species", ch)
+  sel <- sel %||% if (isolate(input$species) %in% ch) isolate(input$species) else ch[[1]]
   updateSelectizeInput(session, "species", choices = ch, selected = sel)
-  yr <- years_of(input$survey, q)
-  updateSliderInput(session, "years", min = yr[1], max = yr[2], value = yr)
+  updateSliderInput(session, "years", min = yr[1], max = yr[2],
+                    value = if (here) link_years(yr) else yr)
 }, ignoreInit = TRUE)
 
 # --- what is chosen ---------------------------------------------------------
@@ -283,7 +356,8 @@ n_lines <- function(text) length(strsplit(text, "\n", fixed = TRUE)[[1]])
 years_in <- reactive(rev(sort(unique(of(hauls, pick(), species = FALSE)$Year))))
 observeEvent(years_in(), {
   ys  <- years_in()
-  sel <- if (isolate(input$map_year) %in% ys) isolate(input$map_year) else ys[1]
+  sel <- if (arrived()) link_take("year", ys)
+  sel <- sel %||% if (isolate(input$map_year) %in% ys) isolate(input$map_year) else ys[1]
   updateSelectInput(session, "len_year", choices = ys, selected = sel)
   updateSelectInput(session, "map_year", choices = ys, selected = sel)
 })
@@ -296,6 +370,27 @@ observeEvent(input$map_year, {
     updateSelectInput(session, "len_year", selected = input$map_year)
 })
 year <- reactive(as.integer(req(input$map_year)))
+
+# the address now: what is shown, and the toolbars' choices where they are not
+# the default, in the static page's names
+observe({
+  k  <- pick()
+  req(input$map_year)
+  yr <- years_of(k$s, k$q)
+  q  <- c(survey = k$s, quarter = k$q, species = k$sp)
+  if (k$y[1] != yr[1]) q["from"] <- k$y[1]
+  if (k$y[2] != yr[2]) q["to"] <- k$y[2]
+  if (!identical(as.integer(input$map_year), years_in()[1])) q["year"] <- input$map_year
+  if (input$len_form != "Auto") q["form"] <- names(LINK$form)[LINK$form == input$len_form]
+  if (input$len_trim != "0") q["trim"] <- input$len_trim
+  if (input$measure != "cpue") q["show"] <- input$measure
+  if (input$map_style != "Tiles") q["rect"] <- names(LINK$rect)[LINK$rect == input$map_style]
+  if (input$spill != "no") q["spill"] <- input$spill
+  if (input$bubble_scale != "p95") q["scale"] <- input$bubble_scale
+  if (input$tow_mode != "Not shown") q["tows"] <- names(LINK$tows)[LINK$tows == input$tow_mode]
+  enc <- vapply(q, function(v) gsub("%20", "+", utils::URLencode(v, reserved = TRUE)), "")
+  session$sendCustomMessage("dash-address", paste0(names(q), "=", enc, collapse = "&"))
+})
 
 # First recorded after the survey began, within the years picked: before
 # that, a zero may be the survey not recording the species rather than not
