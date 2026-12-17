@@ -46,6 +46,10 @@ notes <- sprintf(paste0("Data for the static dashboard. Built %s with obus %s%s 
                  if (is.null(meta$obus_sha) || is.na(meta$obus_sha)) "" else sprintf(" (%s)", meta$obus_sha),
                  meta$source,
                  paste(unlist(meta$haul_validity), collapse = " or "))
+# the options the build passed to obus, where it recorded them
+opts <- c(if (!is.null(meta$interval)) sprintf("Catch per hour with obus's %s interval", meta$interval),
+          if (!is.null(meta$coarse)) sprintf("length classes wider than 1 cm: %s (obus's coarse)", meta$coarse))
+if (length(opts)) notes <- paste0(notes, " ", paste(opts, collapse = "; "), ".")
 writeLines(notes, file.path("release", "NOTES"), useBytes = TRUE)
 
 cat(sprintf("\n%s: %.1f MB, for release %s. DATA_RELEASE names it.\n",

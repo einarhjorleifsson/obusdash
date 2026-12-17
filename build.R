@@ -31,6 +31,14 @@ dir.create(out, showWarnings = FALSE, recursive = TRUE)
 HAUL_VALIDITY <- c("V", "N")
 # Species per call for the rectangle tables, whose zero-filled form is large
 CHUNK <- 150
+# The yearly catch per hour gets obus's bootstrap interval: the normal one is
+# floored at 0 for about half of the species-years with a catch, nearly all of
+# rarely caught species. The maps show no interval, so they keep the default.
+INTERVAL <- "bootstrap"
+# Length classes wider than 1 cm (5 cm in some NS-IBTS years) are spread evenly
+# over their 1 cm classes, for display: kept, they draw a comb beside the 1 cm
+# years. share_spread says where it was assumed.
+COARSE <- "spread"
 
 say <- function(...) message(format(Sys.time(), "%H:%M:%S"), "  ", sprintf(...))
 t0 <- Sys.time()
@@ -76,9 +84,9 @@ for (i in seq_len(nrow(sq))) {
     collect()
   if (!length(spp)) next
 
-  res$cpue[[i]]       <- dr_summarise_cpue(h, spp, Survey, Quarter, Year)
+  res$cpue[[i]]       <- dr_summarise_cpue(h, spp, Survey, Quarter, Year, interval = INTERVAL)
   res$occurrence[[i]] <- dr_summarise_occurrence(h, spp, Survey, Quarter, Year)
-  res$length[[i]]     <- dr_summarise_length(h, spp, Survey, Quarter, Year)
+  res$length[[i]]     <- dr_summarise_length(h, spp, Survey, Quarter, Year, coarse = COARSE)
 
   # By rectangle and year, and by rectangle and decade, kept only where the
   # species was caught: the zeros are every other rectangle in cells_hauls
@@ -149,6 +157,8 @@ saveRDS(list(obus = as.character(utils::packageVersion("obus")),
              raw = basename(opus::op_archive()),
              raw_built = substr(opus::op_provenance("HH")$built_utc, 1, 10),
              built = Sys.time(),
-             haul_validity = HAUL_VALIDITY),
+             haul_validity = HAUL_VALIDITY,
+             interval = INTERVAL,
+             coarse = COARSE),
         file.path(out, "meta.rds"))
 say("done in %.1f min", as.numeric(difftime(Sys.time(), t0, units = "mins")))

@@ -15,7 +15,8 @@ means.
   exported `dr_summarise_*()` verbs once per survey and quarter, for every
   species that survey and quarter reported, and writes them to `data/`
   (gitignored). The tables come from the obus release that was installed when
-  they were built, which is recorded in `data/meta.rds`. Rebuild them when obus
+  they were built, which is recorded in `data/meta.rds` with the options the
+  build passed. Rebuild them when obus
   moves to a new tables release. Two tables are per tow, for the one-year map:
   `tows` (each haul's year and shoot position) and `tow_catch` (each haul's
   numbers per hour from `dr_add_catch()`).
@@ -98,7 +99,10 @@ means.
   a year the survey did not run; such years are grey columns (the user's call,
   2026-12-17: a line across them reads as a measurement, and a zero year is
   then also distinct from a gap). The interval is obus's: for numbers per hour
-  a normal approximation floored at 0, for the share Wilson's.
+  the percentile bootstrap over the hauls (`interval = "bootstrap"`, since
+  2026-12-17: the normal approximation is floored at 0 for about half of the
+  species-years with a catch, nearly all of rarely caught species), for the
+  share Wilson's. The maps show no interval and use the default.
 - **Safeguards** (obus Principle 9). On Trends, where a species was first
   recorded after the survey's first year, a dashed rule marks that year and
   the panel says that an earlier zero may be the survey not recording it
@@ -177,7 +181,9 @@ unknown; a tow with no shoot position is counted in the subtitle, not drawn.
 bars hanging from the year's line, in the manner of `DATRAS::plotVBG()`: a bar
 is the numbers per hour in one length class, its length on a square-root scale
 with a key, the median year's peak 0.9 of a year long. A year with more fish
-spills into the following ones and is drawn over its own spill, in year order.
+spills into the following ones. Years are filled in year order, each over the
+spill of the one before, and every year's outline is then drawn in white over
+all of them, so a spill shows as a white line across the years it reaches.
 How it is drawn follows from how often the species is caught: in a typical
 year (the median, over the years it was caught, of the hauls that caught it)
 25 hauls or more gives bars of 1 cm classes, 5 to 24 bars of 5 cm classes (the
@@ -187,10 +193,10 @@ across, length up, colour on a log scale). "Longest lengths" can trim the
 axis at the length below which every year keeps all but 1% or 5% of its
 numbers; nothing is dropped. The year picked is drawn on the same length axis.
 obus's `dr_summarise_length()` merges classes finer than 1 cm into whole
-centimetres but not coarser ones, so a survey that recorded 5 cm classes
-draws a comb (NS-IBTS Q1 cod from the Netherlands, 1966–2001); spreading them
-evenly over 1 cm classes, for display only, was proposed to obus on
-2026-12-17.
+centimetres. Kept as recorded, 5 cm classes draw a comb beside the 1 cm years
+(NS-IBTS Q1 cod from the Netherlands, 1966–2001), so the build asks obus to
+spread them evenly over their 1 cm classes (`coarse = "spread"`), and both
+pages say in which years that was assumed (obus's `share_spread`).
 
 **Export.** Copy, PNG and SVG build one SVG from the card. Copy writes a PNG to
 the clipboard; where the browser refuses (the Claude app's browser pane does),
@@ -260,10 +266,6 @@ checked on, and deploys `static/`. It needs no R.
 
 - Not yet ported to the static page: clicking a row of the species table to
   pick that species.
-- Proposed to obus on 2026-12-17, not decided: a bootstrap interval for
-  `dr_summarise_cpue()` (obus's normal interval is floored at 0 in about half
-  of the species-years with a catch, nearly all of rarely caught species), and
-  the 5 cm split above. If either lands, `build.R` passes it.
 - Not decided: other forms for Trends (box plots over all hauls, or over the
   hauls that caught it on a log scale), which would read the tow files; and
   marking a latest year that is still being submitted (BITS Q4 2026 has a

@@ -303,6 +303,11 @@ poolLengths = (data, bin) => bin === 1 ? data :
   d3.flatRollup(data, v => d3.sum(v, d => d.n_hour), d => d.Year, d => Math.floor(d.length_cm / bin) * bin)
     .map(([Year, length_cm, n_hour]) => ({Year, length_cm, n_hour}))
 
+// Where obus spread classes wider than 1 cm evenly over their 1 cm classes
+// (share_spread > 0), the plot says so: those years' 1 cm detail is assumed.
+spreadNote = ys => !ys.length ? "" :
+  ` ${ys.length === 1 ? `In ${ys[0]},` : `In ${ys.length} years, ${ys[0]}–${ys[ys.length - 1]},`} some lengths were recorded in classes wider than 1 cm; they are spread evenly over their 1 cm classes.`
+
 // the top of the length axis when the longest `pct` per cent are trimmed: in
 // each year, the length below which all but pct% of its numbers lie; the
 // highest of these, so that no year loses more than pct%
@@ -339,8 +344,10 @@ shade = {
 
 // Each year's distribution on its side, hanging from the year's line, its
 // width on a square-root scale on which the median year's largest class is
-// 0.9 year wide: a year with more fish spills into the next ones, and each
-// year is drawn over the spill of the year before.
+// 0.9 year wide: a year with more fish spills into the next ones. Each year is
+// filled over the spill of the year before, and every year's outline is drawn
+// in white over all the fills: on the white ground it vanishes, and across
+// later years it marks how far a spill reaches.
 barsPlot = (v, picked, xFrom, xTo, w, h) => {
   const {data, occ, bin, lo, top} = v;
   const med = d3.median(d3.rollup(data, g => d3.max(g, d => d.n_hour), d => d.Year).values());
@@ -372,6 +379,8 @@ barsPlot = (v, picked, xFrom, xTo, w, h) => {
       Plot.ruleX(d3.range(xFrom, xTo + 1), {stroke: "#e4e4e4"}),
       Plot.areaX(pts, {x1: "Year", x2: "x2", y: "y", z: "Year", clip: true,
                        fill: d => d.Year === picked ? "picked" : "other", stroke: "white", strokeWidth: 0.5}),
+      Plot.lineX(pts, {x: "x2", y: "y", z: "Year", clip: true, curve: "linear",
+                       stroke: "white", strokeWidth: 0.8}),
       ...haulsRow(occ, ppy),
       Plot.link([key], {x1: xFrom + 0.4, x2: d => xFrom + 0.4 + wd(d), y1: yKey, y2: yKey, stroke: "#222", strokeWidth: 3}),
       Plot.text([key], {x: d => xFrom + 0.4 + wd(d), y: yKey, dx: 5, textAnchor: "start", fill: "#222",
@@ -729,15 +738,16 @@ haulCatch = towMode === "Not shown" ? null : getJSON(`data/${sqId}/tows/${spRow.
 lenView = {
   const occ = rows(spData.occurrence).filter(inYears);
   const raw = rows(spData.length).filter(inYears).filter(d => d.n_hour > 0);
+  const spread = spreadNote([...new Set(raw.filter(d => d.share_spread > 0).map(d => d.Year))].sort(d3.ascending));
   const typical = typicalHauls(occ);
   const form = lenForm === "Auto" ? autoForm(typical) : lenForm;
   const bin = form === "Bars, 5 cm classes" ? 5 : 1;
   const data = poolLengths(raw, bin);
-  if (!data.length) return {form, bin, data, occ, typical};
+  if (!data.length) return {form, bin, data, occ, typical, spread};
   const lo = d3.min(data, d => d.length_cm), hi = d3.max(data, d => d.length_cm) + bin;
   const cut = lengthCut(data, lenTrim, bin);
   const top = cut != null && cut < hi ? cut : hi;
-  return {form, bin, data, occ, typical, lo, hi, top};
+  return {form, bin, data, occ, typical, lo, hi, top, spread};
 }
 // the address now: what is shown, and the toolbars' choices where they are
 // not the default; the page stays in the hash
@@ -798,7 +808,7 @@ Open data under the ICES Data Policy, which asks that they be cited.`
   const data = rows(spData.cpue).filter(inYears);
   const first = firstRecorded >= yearFrom && firstRecorded <= yearTo ? firstRecorded : null;
   const gaps = yearsNotSurveyed(yearFrom, yearTo);
-  const sub = `Mean per haul, with its 95% interval: the submitted total count per hour, and a haul that did not catch ${species} counts as zero.${
+  const sub = `Mean per haul, with its 95% bootstrap interval: the submitted total count per hour, and a haul that did not catch ${species} counts as zero.${
     gaps.length ? " Grey: years the survey did not run." : ""}${
     first ? ` First recorded in ${first}: before that, a zero may be the survey not recording it rather than not catching it.` : ""}`;
   const tip = d => `${d.Year}: ${fmt(d.cpue)} per hour\n95% interval ${fmt(d.lower)} to ${fmt(d.upper)}\n${d.n_hauls} hauls`;
@@ -858,15 +868,15 @@ viewof lenTrim = Inputs.select([0, 1, 5], {label: "Longest lengths", value: from
   if (v.form === "Marks") {
     const sub = `${why}One mark per year and ${v.bin} cm class caught, its area the numbers per hour in that class (mean per haul); the year picked is darker and drawn below.`;
     return fit((w, h) => { const p = marksPlot(v, year, yearFrom, yearTo, w, h - 40);
-                           return withSub(sub + below(p) + trimmed, p); }, invalidation);
+                           return withSub(sub + below(p) + trimmed + v.spread, p); }, invalidation);
   }
   if (v.form !== "Heatmap") {
-    const sub = `${why}Each bar is the numbers per hour in a ${v.bin} cm class (mean per haul), hanging from the year's line, its length on a square-root scale (key, top left): a year with more fish spills into the next ones, drawn over its spill. The year picked is darker and drawn below.`;
+    const sub = `${why}Each bar is the numbers per hour in a ${v.bin} cm class (mean per haul), hanging from the year's line, its length on a square-root scale (key, top left): a year with more fish spills into the next ones, a white line marking how far. The year picked is darker and drawn below.`;
     return fit((w, h) => { const p = barsPlot(v, year, yearFrom, yearTo, w, h - 40);
-                           return withSub(sub + below(p) + trimmed, p); }, invalidation);
+                           return withSub(sub + below(p) + trimmed + v.spread, p); }, invalidation);
   }
   const data = v.data;
-  const sub = `Each column is one year's length distribution: a band rising to the right is a year class growing. Colour on a log scale; the year picked is outlined and drawn below.${trimmed}`;
+  const sub = `Each column is one year's length distribution: a band rising to the right is a year class growing. Colour on a log scale; the year picked is outlined and drawn below.${trimmed}${v.spread}`;
   const tip = d => `${d.Year}, ${d.length_cm} to ${d.length_cm + 1} cm\n${fmt(d.n_hour)} per hour`;
   return fit((w, h) => withSub(sub, Plot.plot({
     width: w, height: h - 24, style: font, marginLeft: 50, marginRight: 16,
@@ -893,7 +903,8 @@ viewof lenTrim = Inputs.select([0, 1, 5], {label: "Longest lengths", value: from
   // few fish is a flat line, and the heatmap above already gives the context
   const data = rows(spData.length).filter(d => d.Year === year);
   if (!data.length) return empty(`No length measurements of ${species} in ${year}.`);
-  const sub = `Numbers per hour at length in ${year}, mean per haul over ${data[0].n_hauls} hauls; each bar a 1 cm class from its lower end.`;
+  const sub = `Numbers per hour at length in ${year}, mean per haul over ${data[0].n_hauls} hauls; each bar a 1 cm class from its lower end.${
+    d3.max(data, d => d.share_spread) > 0 ? " Some of this year's lengths were recorded in classes wider than 1 cm, spread evenly over their 1 cm classes." : ""}`;
   const tip = d => `${d.length_cm} to ${d.length_cm + 1} cm\n${fmt(d.n_hour)} per hour`;
   return fit((w, h) => withSub(sub, Plot.plot({
     width: w, height: h - 24, style: font, marginLeft: 56, marginRight: 16,

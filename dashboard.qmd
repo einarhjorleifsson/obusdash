@@ -465,7 +465,7 @@ serve <- function(id, make, height = "auto") {
 serve("cpue", function() {
   k <- pick()
   f <- first_recorded()
-  sub <- paste0("Mean per haul, with its 95% interval: the submitted total count per hour, ",
+  sub <- paste0("Mean per haul, with its 95% bootstrap interval: the submitted total count per hour, ",
                 "and a haul that did not catch ", k$sp, " counts as zero.",
                 if (length(gaps())) " Grey: years the survey did not run.",
                 if (!is.null(f)) paste0(" First recorded in ", f, ": before that, a zero may be ",
@@ -503,10 +503,11 @@ serve("length_main", function() {
             v$top, input$len_trim)
   } else ""
   below <- " Below each year, the hauls that caught it (grey 0: fished, none caught)."
+  spread <- spread_note(of(lengths, k))
   if (v$form == "Heatmap") {
     sub <- paste0("Each column is one year's length distribution: a band rising to the right is a ",
                   "year class growing. Colour on a log scale; the year picked is outlined and drawn below.",
-                  trimmed)
+                  trimmed, spread)
     return(length_heat(v, year(), k$y, wrap(sub, w)))
   }
   if (v$form == "Marks") {
@@ -517,11 +518,11 @@ serve("length_main", function() {
   } else {
     sub <- sprintf(paste0("%sEach bar is the numbers per hour in a %d cm class (mean per haul), hanging ",
                           "from the year's line, its length on a square-root scale (key, top left): a ",
-                          "year with more fish spills into the next ones, drawn over its spill. The year ",
+                          "year with more fish spills into the next ones, a white line marking how far. The year ",
                           "picked is darker and drawn below."), why, v$bin)
     r <- bars_plot(v, year(), k$y, NULL, w, ph("length_main"))
   }
-  r$plot + labs(subtitle = wrap(paste0(sub, if (r$hauls) below, trimmed), w))
+  r$plot + labs(subtitle = wrap(paste0(sub, if (r$hauls) below, trimmed, spread), w))
 })
 
 serve("length_hist", function() {
@@ -532,6 +533,10 @@ serve("length_hist", function() {
   if (!nrow(d) || !nrow(v$data)) return(empty_plot(sprintf("No length measurements of %s in %d.", k$sp, year())))
   sub <- sprintf(paste("Numbers per hour at length in %d, mean per haul over %d hauls;",
                        "each bar a 1 cm class from its lower end."), year(), d$n_hauls[1])
+  if (any(d$share_spread > 0, na.rm = TRUE)) {
+    sub <- paste(sub, "Some of this year's lengths were recorded in classes wider than 1 cm,",
+                 "spread evenly over their 1 cm classes.")
+  }
   length_hist(d, c(v$lo, v$top), wrap(sub, px("length_hist")))
 })
 

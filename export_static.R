@@ -79,7 +79,8 @@ put(list(meta = list(obus = meta$obus, obus_sha = meta$obus_sha,
                      source = basename(meta$source),
                      raw = meta$raw, raw_built = meta$raw_built,
                      built = format(meta$built, "%Y-%m-%d"),
-                     haul_validity = meta$haul_validity),
+                     haul_validity = meta$haul_validity,
+                     interval = meta$interval, coarse = meta$coarse),
          surveys = sq),
     file.path(out, "index.json"))
 

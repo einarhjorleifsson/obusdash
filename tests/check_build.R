@@ -19,6 +19,9 @@ data <- Sys.getenv("OBUSDASH_OUT", "data")
 read <- function(nm) arrow::read_parquet(file.path(data, paste0(nm, ".parquet")))
 meta <- readRDS(file.path(data, "meta.rds"))
 stopifnot(identical(meta$source, obus:::DR_WEB))
+# the options the build passed (absent from a build made before they existed)
+interval <- meta$interval %||% "normal"
+coarse   <- meta$coarse %||% "keep"
 
 stored <- lapply(c(cpue = "cpue", occurrence = "occurrence", length = "length",
                    cells = "cells", cells_hauls = "cells_hauls",
@@ -62,13 +65,13 @@ for (k in seq_len(nrow(cases))) {
 
   results[paste(tag, "cpue")] <- same(
     filter(stored$cpue, Survey == s, Quarter == q, latin == sp),
-    dr_summarise_cpue(h, sp, Survey, Quarter, Year), yr, "cpue by year")
+    dr_summarise_cpue(h, sp, Survey, Quarter, Year, interval = interval), yr, "cpue by year")
   results[paste(tag, "occurrence")] <- same(
     filter(stored$occurrence, Survey == s, Quarter == q, latin == sp),
     dr_summarise_occurrence(h, sp, Survey, Quarter, Year), yr, "occurrence by year")
   results[paste(tag, "length")] <- same(
     filter(stored$length, Survey == s, Quarter == q, latin == sp),
-    dr_summarise_length(h, sp, Survey, Quarter, Year), c(yr, "length_cm"), "length by year")
+    dr_summarise_length(h, sp, Survey, Quarter, Year, coarse = coarse), c(yr, "length_cm"), "length by year")
 
   for (when in c("Year", "Decade")) {
     cell_keys <- c("Survey", "Quarter", when, "cell_lon", "cell_lat", "latin")

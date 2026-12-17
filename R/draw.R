@@ -137,6 +137,19 @@ length_cut <- function(d, pct, bin) {
   }, numeric(1)))
 }
 
+# Where obus spread classes wider than 1 cm evenly over their 1 cm classes
+# (share_spread > 0), the plot says so: those years' 1 cm detail is assumed.
+# The twin of the static page's spreadNote.
+spread_note <- function(raw) {
+  if (!"share_spread" %in% names(raw)) return("")
+  ys <- sort(unique(raw$Year[raw$n_hour > 0 & raw$share_spread > 0]))
+  if (!length(ys)) return("")
+  paste0(" ", if (length(ys) == 1) paste0("In ", ys, ",") else
+           sprintf("In %d years, %d–%d,", length(ys), ys[1], ys[length(ys)]),
+         " some lengths were recorded in classes wider than 1 cm; they are spread evenly",
+         " over their 1 cm classes.")
+}
+
 # what the Lengths page draws: the form, the classes, the length axis
 length_view <- function(raw, occ, form, trim) {
   raw <- raw[raw$n_hour > 0, ]
@@ -169,8 +182,10 @@ SHADE <- c(`FALSE` = "#6f8fbe", `TRUE` = "#1f3a66")   # other years, the year pi
 
 # Each year's distribution on its side, hanging from the year's line, its
 # width on a square-root scale on which the median year's largest class is 0.9
-# year wide: a year with more fish spills into the next ones, and each year is
-# drawn over the spill of the year before (polygons draw in year order).
+# year wide: a year with more fish spills into the next ones. Each year is
+# filled over the spill of the year before (polygons draw in year order), and
+# every year's outline is drawn in white over all the fills: on the white
+# ground it vanishes, and across later years it marks how far a spill reaches.
 # Returns the plot, and whether it has the row of hauls.
 bars_plot <- function(v, picked, years, subtitle, px_w = 800, px_h = 400) {
   d <- v$data; bin <- v$bin
@@ -195,6 +210,8 @@ bars_plot <- function(v, picked, years, subtitle, px_w = 800, px_h = 400) {
     ggplot2::geom_vline(xintercept = seq(years[1], years[2]), colour = "grey90", linewidth = 0.3) +
     ggplot2::geom_polygon(data = pts, ggplot2::aes(x, y, group = Year, fill = Year == picked),
                           colour = "white", linewidth = 0.2) +
+    ggplot2::geom_path(data = pts, ggplot2::aes(x, y, group = Year),
+                       colour = "white", linewidth = px_lw(0.8)) +
     ggplot2::scale_fill_manual(values = SHADE, guide = "none") +
     ggplot2::annotate("segment", x = years[1] + 0.4, xend = years[1] + 0.4 + wd(key),
                       y = y_key, yend = y_key, linewidth = px_lw(3), colour = "#222222") +
