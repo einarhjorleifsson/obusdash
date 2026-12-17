@@ -27,3 +27,21 @@ cells_for <- function(cells, cells_hauls, survey, quarter, species, when = "Year
                   cpue      = dplyr::if_else(.stored, cpue, 0),
                   .stored   = NULL)
 }
+
+# One species' tows in one survey and quarter, the zeros restored: a tow with
+# no stored row did not catch it, and its numbers per hour are 0. build.R
+# stores the caught rows, and the rows whose rate per hour is not defined, only.
+tows_for <- function(tows, tow_catch, survey, quarter, species) {
+  caught <- tow_catch |>
+    dplyr::filter(Survey == survey, Quarter == quarter, latin == species) |>
+    dplyr::select(.id, present, cpue) |>
+    dplyr::mutate(.stored = TRUE)
+  tows |>
+    dplyr::filter(Survey == survey, Quarter == quarter) |>
+    dplyr::left_join(caught, by = ".id") |>
+    dplyr::mutate(latin   = species,
+                  .stored = dplyr::coalesce(.stored, FALSE),
+                  present = dplyr::if_else(.stored, present, FALSE),
+                  cpue    = dplyr::if_else(.stored, cpue, 0),
+                  .stored = NULL)
+}

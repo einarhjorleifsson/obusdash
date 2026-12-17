@@ -3,7 +3,9 @@
 An interactive dashboard of the ICES DATRAS trawl surveys, built on
 [obus](https://github.com/einarhjorleifsson/obus). Pick a survey, a quarter and a
 species, and see catch per hour and probability of capture by year, length
-distributions, maps by ICES rectangle, and the survey's hauls.
+distributions, maps by ICES rectangle and by tow, and the survey's hauls. Each
+plot can be copied or saved as a picture that cites its data. The static
+page leads; the Shiny version is a step behind it.
 
 ```bash
 Rscript build.R            # pre-compute the tables into data/ (about 15 minutes)

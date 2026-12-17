@@ -15,7 +15,12 @@
 #                                      probability of capture, lengths, the
 #                                      rectangles where caught by year and
 #                                      by decade
+#   static/data/<SQ>/tows.json         each tow: year and shoot position
+#   static/data/<SQ>/tows/<n>.json     per species: the tows that caught it,
+#                                      by their place in tows.json, and
+#                                      numbers per hour in each
 #
+# The tow files are fetched only when the one-year map shows the tows.
 # Run from the repository's root, after build.R:  Rscript export_static.R
 
 suppressPackageStartupMessages(library(dplyr))
@@ -36,6 +41,16 @@ cells_hauls <- read("cells_hauls")
 cells_decade       <- read("cells_decade")
 cells_decade_hauls <- read("cells_decade_hauls")
 species     <- read("species")
+# a tow is named by its place in its survey and quarter's tows.json
+tows <- read("tows") |>
+  arrange(Survey, Quarter, Year, .id) |>
+  group_by(Survey, Quarter) |>
+  mutate(i = row_number() - 1L) |>
+  ungroup()
+tow_catch <- read("tow_catch") |>
+  inner_join(select(tows, Survey, Quarter, .id, i), by = c("Survey", "Quarter", ".id")) |>
+  select(Survey, Quarter, latin, i, cpue, present) |>
+  arrange(Survey, Quarter, latin, i)
 
 # columns, not rows: {"Year": [...], "cpue": [...]}. Measures to four
 # significant digits, which is what a plot can show; counts exactly. The
@@ -88,6 +103,7 @@ parts <- list(cpue       = by_key(cpue, drop),
               length     = by_key(lengths, drop),
               cells      = by_key(select(cells, -n_hauls), drop),
               cells_decade = by_key(select(cells_decade, -n_hauls), drop))
+tow_parts <- by_key(tow_catch, drop)
 
 recorded <- occurrence |>
   filter(n_present > 0) |>
@@ -105,11 +121,15 @@ for (i in seq_len(nrow(sq))) {
     species     = select(sp, -Survey, -Quarter)
   ), file.path(out, paste0(id, ".json")))
 
-  dir.create(file.path(out, id))
+  dir.create(file.path(out, id, "tows"), recursive = TRUE)
+  put(filter(tows, Survey == s, Quarter == q) |> select(Year, lon, lat),
+      file.path(out, id, "tows.json"))
   for (j in seq_len(nrow(sp))) {
     k <- paste(s, q, sp$latin[j], sep = "\r")
     put(lapply(parts, function(p) p[[k]] %||% data.frame()),
         file.path(out, id, paste0(sp$file[j], ".json")))
+    put(tow_parts[[k]] %||% data.frame(i = integer(), cpue = numeric(), present = logical()),
+        file.path(out, id, "tows", paste0(sp$file[j], ".json")))
     n_files <- n_files + 1L
   }
 }

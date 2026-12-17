@@ -49,7 +49,8 @@ if (length(only)) sq <- filter(sq, Survey %in% only)
 
 res <- list(hauls = list(), cpue = list(), occurrence = list(),
             length = list(), cells = list(), cells_hauls = list(),
-            cells_decade = list(), cells_decade_hauls = list())
+            cells_decade = list(), cells_decade_hauls = list(),
+            tows = list(), tow_catch = list())
 
 for (i in seq_len(nrow(sq))) {
   s <- sq$Survey[i]
@@ -68,6 +69,11 @@ for (i in seq_len(nrow(sq))) {
   res$hauls[[i]]       <- dr_summarise_hauls(h, Survey, Quarter, Year, Gear, Country)
   res$cells_hauls[[i]] <- dr_summarise_hauls(h, Survey, Quarter, Year, cell_lon, cell_lat)
   res$cells_decade_hauls[[i]] <- dr_summarise_hauls(h, Survey, Quarter, Decade, cell_lon, cell_lat)
+  # Each tow, for the one-year map: where it was shot (missing where HH has no
+  # shoot position)
+  res$tows[[i]] <- h |>
+    select(Survey, Quarter, Year, .id, lon = ShootLongitude, lat = ShootLatitude) |>
+    collect()
   if (!length(spp)) next
 
   res$cpue[[i]]       <- dr_summarise_cpue(h, spp, Survey, Quarter, Year)
@@ -94,6 +100,17 @@ for (i in seq_len(nrow(sq))) {
   }))
   res$cells[[i]]        <- by_cell("Year")
   res$cells_decade[[i]] <- by_cell("Decade")
+
+  # Each tow's catch, from dr_add_catch(), the table the means above are taken
+  # over: numbers per hour, the route dr_summarise_cpue() takes. As for the
+  # rectangles, it is kept only where the species was caught or where the rate
+  # is not defined on the tow, and the app restores the zeros.
+  res$tow_catch[[i]] <- bind_rows(lapply(chunks, function(sp) {
+    dr_add_catch(h, sp) |>
+      filter(present | is.na(n_totalnumber_hour)) |>
+      select(Survey, Quarter, .id, latin, present, cpue = n_totalnumber_hour) |>
+      collect()
+  }))
 }
 
 tables <- lapply(res, function(x) bind_rows(lapply(x, as_tibble)))

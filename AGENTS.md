@@ -16,7 +16,9 @@ means.
   species that survey and quarter reported, and writes them to `data/`
   (gitignored). The tables come from the obus release that was installed when
   they were built, which is recorded in `data/meta.rds`. Rebuild them when obus
-  moves to a new tables release.
+  moves to a new tables release. Two tables are per tow, for the one-year map:
+  `tows` (each haul's year and shoot position) and `tow_catch` (each haul's
+  numbers per hour from `dr_add_catch()`).
 - **`dashboard.qmd`** is a Quarto dashboard with `server: shiny`, with the
   static page's pages and layout. It reads `data/` once at startup. After that,
   a change of survey, quarter or species is an in-memory filter and a redraw
@@ -26,15 +28,21 @@ means.
   reads `R/` only at startup, so restart it after editing `R/draw.R`.
 - **`export_static.R`** cuts `data/` into small JSON files in `static/data/`
   (gitignored): one index, one coastline, one file per survey and quarter, and
-  one per species within it. It computes nothing. Measures are written to four
-  significant digits, which is what a plot can show, and counts exactly.
+  one per species within it; and in each survey and quarter's folder its tows
+  (`tows.json`) and each species' catch in them (`tows/<n>.json`), which the
+  page fetches only when the map shows the tows. It computes nothing. Measures
+  are written to four significant digits, which is what a plot can show, and
+  counts exactly; positions therefore to about 0.01°.
 - **`static/index.qmd`** is the static dashboard, drawn in the browser with
   Observable Plot. Picking a survey and quarter fetches one file, and picking a
   species one more. Its pages: **Trends** (catch per hour and the share of
-  hauls that caught it, by year), **Lengths** (numbers per hour at length as a
-  year by length heatmap, and the year picked on its own scale), **Maps** (by
-  decade and for one year, either measure), and **The survey** (hauls by gear
-  and by country, species recorded per year, the species table). Render it with `quarto render` inside
+  hauls that caught it, by year), **Lengths** (numbers per hour at length, year
+  by year, in a form chosen by how often the species is caught, and the year
+  picked), **Maps** (by decade and for one year, either measure, as tiles or
+  bubbles, and the tows), and **The survey** (hauls by gear and by country,
+  species recorded per year, the species table). Every plot card has Copy, PNG
+  and SVG buttons (on hover) that save the card as one picture: its title,
+  subtitle, plots, and a caption citing DATRAS and obus. Render it with `quarto render` inside
   `static/`, and serve the `static/` folder over http, because a page opened
   from disk cannot fetch its data. Plot and d3 come from a CDN
   (cdn.jsdelivr.net), so viewing needs a network connection.
@@ -48,7 +56,8 @@ means.
 
 - **Two pages, one layout.** A change to what a page shows goes into both
   `static/index.qmd` and `dashboard.qmd` with `R/draw.R`. The static page is
-  the one published, so it leads.
+  the one published, so it leads. The Shiny page is one step behind it (see
+  Next).
 - **Every number comes from an obus verb.** The dashboard filters the stored
   tables and adds up haul counts. It computes no statistic of its own, so
   obus's rules hold here unchanged: the zeros, `DataType` and the
@@ -62,7 +71,9 @@ means.
   larger. Also kept are the rectangles where no haul had a known duration:
   obus decides whether a haul enters a mean by the haul, so their catch per
   hour is unknown even where nothing was caught, and a restored zero would be
-  wrong there.
+  wrong there. **`tow_catch` is kept the same way**, per tow: only the tows that
+  caught the species, or whose rate is not defined; `tows_for()` and the
+  page's `towRows()` restore the zeros from `tows`.
 - **The maps pool by decade** as well as showing single years: in one year a
   rectangle often holds one or two hauls, and a share of them says little.
   `build.R` groups by `Decade = Year - Year %% 10`, with obus's verbs as for a
@@ -82,6 +93,11 @@ means.
   archive was built from the download, not when ICES was queried, so the
   citation names the raw archive and that date; `build.R` records both in
   `data/meta.rds`.
+- **Trends draw a point and its interval per year**, with nothing drawn across
+  a year the survey did not run; such years are grey columns (the user's call,
+  2026-12-17: a line across them reads as a measurement, and a zero year is
+  then also distinct from a gap). The interval is obus's: for numbers per hour
+  a normal approximation floored at 0, for the share Wilson's.
 - **Safeguards** (obus Principle 9). On Trends, where a species was first
   recorded after the survey's first year, a dashed rule marks that year and
   the panel says that an earlier zero may be the survey not recording it
@@ -142,12 +158,43 @@ rectangle was fished and caught none, no rectangle means not fished, and grey
 means the catch per hour is unknown. The decade panels are laid out in the
 number of columns that draws them largest.
 
-**Lengths.** The heatmap puts years across and length up, so a year class
-shows as a band rising to the right, with colour on a log scale. obus's
-`dr_summarise_length()` merges classes finer than 1 cm into whole
+Land is drawn over the rectangles. A rectangle fished where none was caught is
+a cool grey, distinct from the land's warm grey; one whose catch per hour is
+unknown is white with an outline. Numbers per hour is the measure shown first
+(the user's call, 2026-12-17). Rectangles can be bubbles instead of tiles:
+area proportional to the value with zero at zero, as ggplot2's
+`scale_size_area()`, one scale for every panel of a card. The largest bubble
+stands for the 95th percentile by default, so that one rectangle does not
+shrink the rest, and a bubble above it is drawn full size with a dark ring; it
+can stand for the largest value instead. The largest bubble fits its rectangle,
+or spills over half transparent. The one-year map can show the tows: their
+shoot positions, or each tow's numbers per hour as a bubble on the scale of
+that year's tows, with + for a tow that caught none and o for one whose rate is
+unknown; a tow with no shoot position is counted in the subtitle, not drawn.
+
+**Lengths.** The year-by-year card draws each year's length distribution as
+bars hanging from the year's line, in the manner of `DATRAS::plotVBG()`: a bar
+is the numbers per hour in one length class, its length on a square-root scale
+with a key, the median year's peak 0.9 of a year long. A year with more fish
+spills into the following ones and is drawn over its own spill, in year order.
+How it is drawn follows from how often the species is caught: in a typical
+year (the median, over the years it was caught, of the hauls that caught it)
+25 hauls or more gives bars of 1 cm classes, 5 to 24 bars of 5 cm classes (the
+page adds the 1 cm classes up), fewer marks, one per year and class, area by
+numbers per hour. The reader can pick any of these or the heatmap (years
+across, length up, colour on a log scale). "Longest lengths" can trim the
+axis at the length below which every year keeps all but 1% or 5% of its
+numbers; nothing is dropped. The year picked is drawn on the same length axis.
+obus's `dr_summarise_length()` merges classes finer than 1 cm into whole
 centimetres but not coarser ones, so a survey that recorded 5 cm classes
-draws a comb (NS-IBTS Q1 cod from the Netherlands in 1969, 1973, 1977 and
-1990); that is obus's to decide, not the page's.
+draws a comb (NS-IBTS Q1 cod from the Netherlands, 1966–2001); spreading them
+evenly over 1 cm classes, for display only, was proposed to obus on
+2026-12-17.
+
+**Export.** Copy, PNG and SVG build one SVG from the card. Copy writes a PNG to
+the clipboard; where the browser refuses (the Claude app's browser pane does),
+it saves the PNG instead. PNG and SVG were checked there; Copy not yet in an
+ordinary browser.
 
 Checked on 2026-12-16 against R for three survey, quarter and species
 combinations: the rectangles restored in the browser, and the catch per hour
@@ -193,5 +240,16 @@ checked on, and deploys `static/`. It needs no R.
 
 ## Next
 
+- Port to the Shiny page what the static page gained on 2026-12-17: the
+  Lengths forms and trim, the map bubbles and tows, the Trends form, and
+  export.
 - Not yet ported to the static page: clicking a row of the species table to
   pick that species.
+- Proposed to obus on 2026-12-17, not decided: a bootstrap interval for
+  `dr_summarise_cpue()` (obus's normal interval is floored at 0 in about half
+  of the species-years with a catch, nearly all of rarely caught species), and
+  the 5 cm split above. If either lands, `build.R` passes it.
+- Not decided: other forms for Trends (box plots over all hauls, or over the
+  hauls that caught it on a log scale), which would read the tow files; and
+  marking a latest year that is still being submitted (BITS Q4 2026 has a
+  tenth of a year's hauls, from two countries).

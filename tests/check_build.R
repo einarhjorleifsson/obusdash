@@ -2,7 +2,9 @@
 #
 # For a few survey, quarter and species combinations, each table the dashboard
 # reads must equal what obus's verbs return now, and the rectangle tables, with
-# their zeros restored by cells_for(), must equal the zero-filled summary.
+# their zeros restored by cells_for(), must equal the zero-filled summary. Each
+# tow's catch, its zeros restored by tows_for(), must equal dr_add_catch(), and
+# add up to the yearly counts and means.
 # Exact checks need the build and this run to read the same tables release.
 #
 # Run from the repository's root:  Rscript tests/check_build.R
@@ -21,7 +23,7 @@ stopifnot(identical(meta$source, obus:::DR_WEB))
 stored <- lapply(c(cpue = "cpue", occurrence = "occurrence", length = "length",
                    cells = "cells", cells_hauls = "cells_hauls",
                    cells_decade = "cells_decade", cells_decade_hauls = "cells_decade_hauls",
-                   species = "species"),
+                   species = "species", tows = "tows", tow_catch = "tow_catch"),
                  read)
 
 hh <- dr_con("HH") |>
@@ -84,6 +86,22 @@ for (k in seq_len(nrow(cases))) {
     results[paste(tag, tables[1])] <- same(restored, fresh, cell_keys,
                                            paste(tables[1], "zeros restored"))
   }
+
+  # each tow's catch against dr_add_catch(), and the yearly tables taken over it
+  tw <- tows_for(stored$tows, stored$tow_catch, s, q, sp) |> select(.id, Year, present, cpue)
+  fresh_tw <- dr_add_catch(h, sp) |>
+    select(.id, Year, present, cpue = n_totalnumber_hour) |>
+    collect()
+  results[paste(tag, "tows")] <- same(tw, fresh_tw, ".id", "tows zeros restored")
+  added <- tw |>
+    group_by(Year) |>
+    summarise(n_present = sum(present),
+              cpue = if (all(is.na(cpue))) NA_real_ else mean(cpue, na.rm = TRUE))
+  yearly <- filter(stored$occurrence, Survey == s, Quarter == q, latin == sp) |>
+    select(Year, n_present) |>
+    left_join(filter(stored$cpue, Survey == s, Quarter == q, latin == sp) |> select(Year, cpue),
+              by = "Year")
+  results[paste(tag, "tows add up")] <- same(added, yearly, "Year", "tows summed by year")
 
   # the species list's first and last year caught, from the yearly table
   occ <- filter(stored$occurrence, Survey == s, Quarter == q, latin == sp, n_present > 0)
